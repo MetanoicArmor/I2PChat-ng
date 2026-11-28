@@ -368,10 +368,10 @@ class PlayoutBuffer(
     }
 
     companion object {
-        // Cover one audio-datagram gap (100 ms) plus typical I2P jitter.
-        const val BASE_PREBUF_MS = 200
-        const val MAX_PREBUF_MS = 400
-        const val MAX_BUFFER_MS = 700
+        // Just enough to cover one audio datagram. Deeper than this is lag.
+        const val BASE_PREBUF_MS = 80
+        const val MAX_PREBUF_MS = 160
+        const val MAX_BUFFER_MS = 220
         const val STEP_UP_MS = 40
         const val STEP_DOWN_MS = 20
         const val CALM_MS = 20_000L

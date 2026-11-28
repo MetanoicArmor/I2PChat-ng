@@ -16,7 +16,6 @@ from i2pchat.core.call_media import (
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     AudioCodec,
-    EchoGate,
     jpeg_from_qimage,
     qimage_from_jpeg,
 )
@@ -73,11 +72,11 @@ def _qt_multimedia():
 
 # One 20 ms frame at 48 kHz is already ~2 KB. Several of them exceed a datagram.
 PCM_FRAMES_PER_PACKET = 1
-# Prebuffer must cover one audio-datagram gap (100 ms) plus I2P jitter.
-PLAY_PREBUFFER_MS = 200
-PLAY_MAX_BUFFER_MS = 700
+# Just enough to cover one audio datagram. A deeper queue is heard as lag.
+PLAY_PREBUFFER_MS = 80
+PLAY_MAX_BUFFER_MS = 220
 # Adaptive jitter buffer: grows after underruns, relaxes after a calm stretch.
-PLAY_PREBUFFER_MAX_MS = 400
+PLAY_PREBUFFER_MAX_MS = 160
 PLAY_PREBUFFER_STEP_UP_MS = 40
 PLAY_PREBUFFER_STEP_DOWN_MS = 20
 PLAY_PREBUFFER_CALM_S = 20.0
@@ -816,7 +815,6 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._prebuf_ms = PLAY_PREBUFFER_MS
         self._prebuf_changed_at = 0.0
         self._last_play_data = 0.0
-        self._echo = EchoGate()
         self._media_epoch = 0
         self._mic_denied = False
         self._cam_denied = False
@@ -1496,9 +1494,9 @@ class CallOverlayWidget(QtWidgets.QWidget):
             if not out_dev.isFormatSupported(fmt):
                 logger.warning("call audio: output rejected 48 kHz mono; opening it anyway")
             self._audio_out = QtMultimedia.QAudioSink(out_dev, fmt, self)
-            # A short device buffer underruns and the backend repeats the last
-            # slice, which is heard as a buzz. Hold about a quarter second.
-            self._audio_out.setBufferSize(SAMPLE_RATE * 2 * 250 // 1000)
+            # Just enough that the device does not repeat the last slice.
+            # A quarter-second buffer here is heard as the voice lagging behind.
+            self._audio_out.setBufferSize(SAMPLE_RATE * 2 * 60 // 1000)
             self._audio_out_io = self._audio_out.start()
             logger.info("call audio: output %s", out_dev.description())
         except Exception:
@@ -1673,7 +1671,6 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._play_started = False
         self._prebuf_ms = PLAY_PREBUFFER_MS
         self._prebuf_changed_at = 0.0
-        self._echo.reset()
         self._video_inflight = False
 
     def _poll_audio(self) -> None:
@@ -1695,9 +1692,6 @@ class CallOverlayWidget(QtWidgets.QWidget):
         while len(self._pcm_buf) >= frame_bytes:
             chunk = bytes(self._pcm_buf[:frame_bytes])
             del self._pcm_buf[:frame_bytes]
-            # The speaker has no echo canceller. Drop the far end out of the mic
-            # so it is not sent back and heard again a moment later.
-            chunk = self._echo.apply(chunk, time.monotonic())
             encoded, is_opus = self._codec.encode(
                 chunk, allow_opus=bool(snap.get("uses_opus", True))
             )
@@ -1762,9 +1756,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         n -= n % 2
         if n <= 0:
             return
-        played = bytes(self._play_buf[:n])
-        self._echo.note_far(played, now)
-        io.write(played)
+        io.write(bytes(self._play_buf[:n]))
         del self._play_buf[:n]
 
     def _send_jpeg_task(self, jpeg: bytes) -> None:
