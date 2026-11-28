@@ -22,6 +22,7 @@ id = "generic-api-key"
   paths = [
     '''^tests/test_clear_locked_peer\.py$''',
     '''^tests/test_profile_dat\.py$''',
+    '''^tests/test_call_media_crypto\.py$''',
   ]
 
   [[rules.allowlists]]
