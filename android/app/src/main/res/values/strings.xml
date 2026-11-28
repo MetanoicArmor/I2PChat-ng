@@ -316,6 +316,7 @@
     <string name="call_incoming_audio">Incoming voice call</string>
     <string name="call_incoming_video">Incoming video call. Accepting turns your camera on.</string>
     <string name="call_connected">Connected</string>
+    <string name="call_unencrypted">Not encrypted: the other side runs an outdated app</string>
     <string name="call_in_call">In call</string>
     <string name="call_remote_video">Remote</string>
     <string name="call_remote_cam_off">Their camera is off</string>

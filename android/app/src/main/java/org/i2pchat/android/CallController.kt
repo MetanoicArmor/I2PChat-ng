@@ -57,6 +57,8 @@ data class CallUiState(
     /** Small preview of what we are sending (camera or screen). */
     val localFrame: Bitmap? = null,
     val mediaReady: Boolean = false,
+    /** Media is sealed with per-call keys. False only with a peer that sent none. */
+    val mediaEncrypted: Boolean = false,
     /** Live quality readout: effective edge/fps/kbps and packet counters. */
     val liveEdge: Int = 0,
     val liveFps: Int = 0,
@@ -108,6 +110,11 @@ class CallController(
     @Volatile private var gotRemoteKey = false
     @Volatile private var lastKeyReqMs = 0L
     @Volatile private var probeAtMs = 0L
+    @Volatile private var pathStartedAtMs = 0L
+    // Per-call media keys. They never go into CallUiState.
+    @Volatile private var localMediaKey: ByteArray? = null
+    @Volatile private var remoteMediaKey: ByteArray? = null
+    @Volatile private var mediaCipher: CallMediaCrypto.MediaCipher? = null
     private var lastDroppedSeen = 0
     private var videoSender: CallVideoSender? = null
     private var camera: CallCamera? = null
@@ -187,6 +194,9 @@ class CallController(
                 val callId = CallSignals.newCallId()
                 generation += 1
                 val gen = generation
+                clearMediaKeys()
+                val mediaKey = if (CallMediaCrypto.available) CallMediaCrypto.newKey() else null
+                localMediaKey = mediaKey
                 _state.update {
                     it.copy(
                         phase = CallPhase.Outgoing,
@@ -202,7 +212,7 @@ class CallController(
                 }
                 setupJob?.cancel()
                 setupJob = scope.launch(Dispatchers.IO) {
-                    outgoingSetup(gen, peer, callId, video)
+                    outgoingSetup(gen, peer, callId, video, mediaKey)
                 }
             }
         }
@@ -229,14 +239,30 @@ class CallController(
                     CallSignals.localOfferCodecs(),
                     _state.value.codecs,
                 )
+                // Answer with a key only when the inviter offered one: an old
+                // client would not know what to do with ours.
+                val inviterKey = remoteMediaKey
+                val accepterKey =
+                    if (inviterKey != null && CallMediaCrypto.available) CallMediaCrypto.newKey() else null
                 val ok = sendSignal(
                     peer,
-                    CallSignals.buildAccept(callId, negotiated, maxBr, token),
+                    CallSignals.buildAccept(
+                        callId, negotiated, maxBr, token,
+                        mediaKey = accepterKey?.let(CallMediaCrypto::keyToHex).orEmpty(),
+                    ),
                 )
                 if (!ok) {
                     teardown("accept failed")
                     return@launch
                 }
+                if (generation != gen || _state.value.phase != CallPhase.Incoming) return@launch
+                val cipher = if (inviterKey != null && accepterKey != null) {
+                    CallMediaCrypto.MediaCipher.forCall(callId, inviterKey, accepterKey, isInviter = false)
+                } else {
+                    null
+                }
+                localMediaKey = accepterKey
+                mediaCipher = cipher
                 val ready = applyRemoteToken(remoteDestB64)
                 _state.update {
                     // Accepting a video call turns the camera on once permission
@@ -247,6 +273,7 @@ class CallController(
                         cam = camOn,
                         codecs = negotiated,
                         mediaReady = ready,
+                        mediaEncrypted = cipher != null,
                     )
                 }
                 sendMediaState()
@@ -344,6 +371,11 @@ class CallController(
             when (parsed.kind) {
                 CallSignals.INVITE -> {
                     if (!CallSignals.isDatagramToken(parsed.datagramB32)) return@launch
+                    if (parsed.mediaKeyMalformed) return@launch
+                    if (parsed.mediaKey.isEmpty() && !ALLOW_PLAINTEXT_MEDIA) {
+                        sendSignal(peer, CallSignals.buildReject(parsed.callId, PLAINTEXT_REFUSED))
+                        return@launch
+                    }
                     mutex.withLock {
                         if (_state.value.phase != CallPhase.Idle || !inviteAllowed(peer)) {
                             sendSignal(peer, CallSignals.buildReject(parsed.callId, "busy"))
@@ -352,6 +384,8 @@ class CallController(
                         noteInvite(peer)
                         generation += 1
                         val gen = generation
+                        clearMediaKeys()
+                        remoteMediaKey = CallMediaCrypto.keyFromHex(parsed.mediaKey)
                         remoteDestB64 = parsed.datagramB32
                         _state.update {
                             CallUiState(
@@ -373,11 +407,27 @@ class CallController(
                         }
                     }
                 }
-                CallSignals.ACCEPT -> {
+                CallSignals.ACCEPT -> mutex.withLock {
+                    // Under the lock: a repeated ACCEPT must not swap the keys
+                    // of a call that is already running.
                     val snap = _state.value
                     if (!CallSignals.samePeer(peer, snap.peer)) return@launch
                     if (snap.phase != CallPhase.Outgoing || snap.callId != parsed.callId) return@launch
                     if (!CallSignals.isDatagramToken(parsed.datagramB32)) return@launch
+                    if (parsed.mediaKeyMalformed) return@launch
+                    val inviterKey = localMediaKey
+                    val accepterKey = CallMediaCrypto.keyFromHex(parsed.mediaKey)
+                    val cipher = if (inviterKey != null && accepterKey != null) {
+                        CallMediaCrypto.MediaCipher.forCall(snap.callId, inviterKey, accepterKey, isInviter = true)
+                    } else {
+                        null
+                    }
+                    if (cipher == null && !ALLOW_PLAINTEXT_MEDIA) {
+                        beginLocalTeardown(PLAINTEXT_REFUSED)
+                        runCatching { sendSignal(peer, CallSignals.buildHangup(snap.callId)) }
+                        return@launch
+                    }
+                    mediaCipher = cipher
                     val ready = applyRemoteToken(parsed.datagramB32)
                     val negotiated = CallSignals.intersectCodecs(
                         CallSignals.localOfferCodecs(),
@@ -388,6 +438,7 @@ class CallController(
                             phase = CallPhase.Active,
                             codecs = negotiated,
                             mediaReady = ready,
+                            mediaEncrypted = cipher != null,
                         )
                     }
                     sendMediaState()
@@ -422,7 +473,13 @@ class CallController(
     fun usesVp8(): Boolean =
         CallSignals.codecsInclude(_state.value.codecs, "vp8") && Vp8FrameEncoder.isSupported()
 
-    private suspend fun outgoingSetup(gen: Int, peer: String, callId: String, video: Boolean) {
+    private suspend fun outgoingSetup(
+        gen: Int,
+        peer: String,
+        callId: String,
+        video: Boolean,
+        mediaKey: ByteArray?,
+    ) {
         var dg: SamDatagramSession? = null
         try {
             dg = openDatagram()
@@ -436,7 +493,10 @@ class CallController(
                 val token = dg.localDestinationB64.ifBlank { dg.localB32Hint }
             val ok = sendSignal(
                 peer,
-                CallSignals.buildInvite(callId, video, CallSignals.localOfferCodecs(), maxBr, token),
+                CallSignals.buildInvite(
+                    callId, video, CallSignals.localOfferCodecs(), maxBr, token,
+                    mediaKey = mediaKey?.let(CallMediaCrypto::keyToHex).orEmpty(),
+                ),
             )
             if (!ok) {
                 if (generation == gen) teardown("signal failed")
@@ -594,13 +654,19 @@ class CallController(
      * Audio uses its own seq counter, flagged so the receiver can spot lost frames.
      */
     /**
-     * Until the first inbound datagram, send at most one frame per second.
+     * Until the first authentic inbound datagram, send at most one frame per second.
      * i2pd drops anything sent before the peer LeaseSet exists and does not retry it.
+     *
+     * Until then the peer's media address is also only a claim made in the call
+     * signal, and a contact can name someone else's. So the probes slow down
+     * once the path had time to come up.
      */
     private fun holdUntilPath(): Boolean {
         if (rxPackets.get() > 0L) return false
         val now = System.currentTimeMillis()
-        if (now - probeAtMs < 1_000L) return true
+        if (pathStartedAtMs == 0L) pathStartedAtMs = now
+        val interval = if (now - pathStartedAtMs < PROBE_SLOW_AFTER_MS) PROBE_INTERVAL_MS else PROBE_SLOW_INTERVAL_MS
+        if (now - probeAtMs < interval) return true
         probeAtMs = now
         return false
     }
@@ -617,6 +683,7 @@ class CallController(
         if (holdUntilPath()) return false
         val isAudio = type == CallMediaFraming.TYPE_OPUS || type == CallMediaFraming.TYPE_PCM16
         val hash = CallSignals.callIdHash16(snap.callId)
+        val cipher = mediaCipher
         val now = (System.currentTimeMillis() and 0x7fffffff).toInt()
         val frameSeq = if (isAudio) audioSeq.incrementAndGet() else seq.incrementAndGet()
         val flags = if (isAudio) CallMediaFraming.FLAG_AUDIO_SEQ else 0
@@ -644,7 +711,9 @@ class CallController(
         }
         for ((i, pkt) in packets.withIndex()) {
             if (paced && i > 0) Thread.sleep(FRAGMENT_PACE_MS)
-            if (runCatching { dg.send(target, pkt.encode()) }.isFailure) {
+            // A failed seal drops the packet; it is never sent in the clear instead.
+            val wire = if (cipher != null) cipher.seal(pkt) else pkt.encode()
+            if (wire == null || runCatching { dg.send(target, wire) }.isFailure) {
                 txDropped.incrementAndGet()
                 return false
             }
@@ -665,20 +734,20 @@ class CallController(
             rxDropped.incrementAndGet()
             return
         }
-        if (payload.size > CallMediaFraming.HEADER_SIZE + CallMediaFraming.MAX_PACKET_PAYLOAD) {
-            rxDropped.incrementAndGet()
-            return
-        }
-        val pkt = CallMediaFraming.decode(payload)
-        if (pkt == null) {
-            rxDropped.incrementAndGet()
-            return
-        }
-        if (!pkt.callHash.contentEquals(CallSignals.callIdHash16(snap.callId))) {
-            rxDropped.incrementAndGet()
-            return
-        }
         if (!I2pDestinationUtil.sameDatagramSender(from, remoteDestB64)) {
+            rxDropped.incrementAndGet()
+            return
+        }
+        val cipher = mediaCipher
+        val pkt = if (cipher != null) {
+            // Authenticates the packet, ties it to this call and drops repeats.
+            // A plaintext I2C2 packet is not accepted on an encrypted call.
+            cipher.open(payload)
+        } else {
+            CallMediaFraming.decode(payload)
+                ?.takeIf { it.callHash.contentEquals(CallSignals.callIdHash16(snap.callId)) }
+        }
+        if (pkt == null) {
             rxDropped.incrementAndGet()
             return
         }
@@ -900,6 +969,7 @@ class CallController(
         lastKeyReqMs = 0L
         lastDroppedSeen = reassembler.droppedFrames
         probeAtMs = 0L
+        pathStartedAtMs = 0L
         lastVideoBytes = 0L
         pliHits = 0
         playout.clear()
@@ -1086,11 +1156,18 @@ class CallController(
         teardown(reason)
     }
 
+    private fun clearMediaKeys() {
+        localMediaKey = null
+        remoteMediaKey = null
+        mediaCipher = null
+    }
+
     private fun teardown(reason: String) {
         stopMedia()
         val dg = datagram
         datagram = null
         remoteDestB64 = ""
+        clearMediaKeys()
         resolveJob?.cancel()
         resolveJob = null
         remoteCache.clear()
@@ -1116,6 +1193,17 @@ class CallController(
         private const val INVITE_COOLDOWN_MS = 5_000L
         private const val INVITE_WINDOW_MS = 60_000L
         private const val INVITE_BURST = 6
+        private const val PROBE_INTERVAL_MS = 1_000L
+        private const val PROBE_SLOW_AFTER_MS = 30_000L
+        private const val PROBE_SLOW_INTERVAL_MS = 5_000L
+
+        /**
+         * Clients before media encryption send no key and speak plaintext `I2C2`
+         * only. True keeps calls with them working ([CallUiState.mediaEncrypted]
+         * is then false). Set false to refuse such calls once every peer is updated.
+         */
+        private const val ALLOW_PLAINTEXT_MEDIA = true
+        private const val PLAINTEXT_REFUSED = "unencrypted"
         private const val KEYFRAME_REQ_MIN_MS = 1_500L
         private const val STATS_INTERVAL_MS = 2_000L
         private const val CAMERA_MAX_EDGE = 640

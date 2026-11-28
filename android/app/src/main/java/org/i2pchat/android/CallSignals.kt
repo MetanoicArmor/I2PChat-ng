@@ -9,6 +9,8 @@ object CallSignals {
     private val b32Pattern = Regex("^[a-z2-7]{52}(?:\\.b32\\.i2p)?$")
     private val namingPattern = Regex("^[a-z2-7]{52}\\.b32\\.i2p$")
     private val fullDestPattern = Regex("^[A-Za-z0-9~=-]{80,1024}$")
+    private val mediaKeyPattern = Regex("^[0-9a-f]{64}$")
+    private const val MEDIA_KEY_FIELD = "k="
 
     const val INVITE = "CALL_INVITE"
     const val ACCEPT = "CALL_ACCEPT"
@@ -74,19 +76,43 @@ object CallSignals {
         return dig.copyOf(16)
     }
 
+    /** 32-byte media key as lowercase hex, the form it takes in a call signal. */
+    fun isMediaKey(hex: String): Boolean = mediaKeyPattern.matches(hex)
+
+    private fun mediaKeySuffix(mediaKey: String): String =
+        if (mediaKey.isEmpty()) "" else "|$MEDIA_KEY_FIELD$mediaKey"
+
+    /** Key (or "") and whether a `k=` field was present but is not a key. */
+    private fun findMediaKey(extra: List<String>): Pair<String, Boolean> {
+        for (raw in extra) {
+            val field = raw.trim()
+            if (!field.startsWith(MEDIA_KEY_FIELD)) continue
+            val hex = field.substring(MEDIA_KEY_FIELD.length)
+            return if (isMediaKey(hex)) hex to false else "" to true
+        }
+        return "" to false
+    }
+
+    /** [mediaKey] is the hex media key; empty offers the plaintext framing only. */
     fun buildInvite(
         callId: String,
         video: Boolean,
         codecs: String,
         maxBitrate: Int,
         datagramB32: String,
+        mediaKey: String = "",
     ): String {
         val media = if (video) "video" else "audio"
-        return "$INVITE|$callId|$media|$codecs|$maxBitrate|$datagramB32"
+        return "$INVITE|$callId|$media|$codecs|$maxBitrate|$datagramB32${mediaKeySuffix(mediaKey)}"
     }
 
-    fun buildAccept(callId: String, codecs: String, maxBitrate: Int, datagramB32: String): String =
-        "$ACCEPT|$callId|$codecs|$maxBitrate|$datagramB32"
+    fun buildAccept(
+        callId: String,
+        codecs: String,
+        maxBitrate: Int,
+        datagramB32: String,
+        mediaKey: String = "",
+    ): String = "$ACCEPT|$callId|$codecs|$maxBitrate|$datagramB32${mediaKeySuffix(mediaKey)}"
 
     fun buildReject(callId: String, reason: String = "declined"): String =
         "$REJECT|$callId|${reason.replace("|", "_").take(64)}"
@@ -108,27 +134,44 @@ object CallSignals {
         val cam: Boolean = false,
         val screen: Boolean = false,
         val spk: Boolean = true,
+        /** Hex media key from INVITE/ACCEPT; empty when the peer sent none. */
+        val mediaKey: String = "",
+        /**
+         * A `k=` field was present but is not a key. The signal must be dropped:
+         * treating it as "no key" would quietly turn encryption off.
+         */
+        val mediaKeyMalformed: Boolean = false,
     )
 
     fun parse(payload: String): Parsed? {
         val parts = payload.trim().split("|")
         if (parts.isEmpty()) return null
         return when (parts[0]) {
-            INVITE -> if (parts.size >= 6) Parsed(
-                kind = INVITE,
-                callId = parts[1],
-                wantVideo = parts[2].equals("video", ignoreCase = true),
-                codecs = parts[3].ifBlank { DEFAULT_CODECS },
-                maxBitrate = parts[4].toIntOrNull() ?: 320_000,
-                datagramB32 = parts[5],
-            ) else null
-            ACCEPT -> if (parts.size >= 5) Parsed(
-                kind = ACCEPT,
-                callId = parts[1],
-                codecs = parts[2].ifBlank { DEFAULT_CODECS },
-                maxBitrate = parts[3].toIntOrNull() ?: 320_000,
-                datagramB32 = parts[4],
-            ) else null
+            INVITE -> if (parts.size >= 6) {
+                val (key, malformed) = findMediaKey(parts.drop(6))
+                Parsed(
+                    kind = INVITE,
+                    callId = parts[1],
+                    wantVideo = parts[2].equals("video", ignoreCase = true),
+                    codecs = parts[3].ifBlank { DEFAULT_CODECS },
+                    maxBitrate = parts[4].toIntOrNull() ?: 320_000,
+                    datagramB32 = parts[5],
+                    mediaKey = key,
+                    mediaKeyMalformed = malformed,
+                )
+            } else null
+            ACCEPT -> if (parts.size >= 5) {
+                val (key, malformed) = findMediaKey(parts.drop(5))
+                Parsed(
+                    kind = ACCEPT,
+                    callId = parts[1],
+                    codecs = parts[2].ifBlank { DEFAULT_CODECS },
+                    maxBitrate = parts[3].toIntOrNull() ?: 320_000,
+                    datagramB32 = parts[4],
+                    mediaKey = key,
+                    mediaKeyMalformed = malformed,
+                )
+            } else null
             REJECT -> if (parts.size >= 2) Parsed(
                 kind = REJECT,
                 callId = parts[1],

@@ -972,6 +972,8 @@ class CallOverlayWidget(QtWidgets.QWidget):
             extra += " · " + tr("call.media_error")
         elif self._mic_denied:
             extra += " · " + tr("call.mic_denied")
+        if not snap.get("media_encrypted"):
+            extra += " · " + tr("call.unencrypted")
         self._status.setText(f"{base} · {extra}")
 
     def _shrink_send_edge(self) -> None:

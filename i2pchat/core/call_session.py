@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Awaitable, Callable, Optional
 
+from i2pchat.core.call_crypto import MediaCipher, media_encryption_available, new_media_key
 from i2pchat.core.call_media import opus_available
 from i2pchat.core.call_prefs import CallPrefs, load_call_prefs
 from i2pchat.core.call_signals import (
@@ -79,6 +80,17 @@ _VIDEO_PTYPES = (TYPE_VIDEO_KEY, TYPE_VIDEO_DELTA, TYPE_VIDEO_JPEG)
 INVITE_COOLDOWN_S = 5.0
 INVITE_WINDOW_S = 60.0
 INVITE_BURST = 6
+# Until the first authentic datagram arrives, the peer's media address is only a
+# claim made in the call signal, and a contact can name someone else's. Probe it
+# once a second while the path warms up, then rarely.
+PROBE_INTERVAL_S = 1.0
+PROBE_SLOW_AFTER_S = 30.0
+PROBE_SLOW_INTERVAL_S = 5.0
+# Clients before media encryption send no key and speak plaintext ``I2C2`` only.
+# True keeps calls with them working (``media_encrypted`` is then False in the
+# snapshot). Set False to refuse such calls once every peer is updated.
+ALLOW_PLAINTEXT_MEDIA = True
+PLAINTEXT_REFUSED = "unencrypted"
 
 
 def is_full_destination(token: str) -> bool:
@@ -135,6 +147,8 @@ class CallState:
     minimized: bool = False
     error: str = ""
     media_ready: bool = False
+    # Media is sealed with per-call keys. False only with a peer that sent none.
+    media_encrypted: bool = False
 
 
 def local_offer_codecs() -> str:
@@ -187,6 +201,10 @@ class CallSessionManager:
         self._generation = 0
         self._invite_times: list[float] = []
         self._invite_peer_at: dict[str, float] = {}
+        # Per-call media keys. Never part of the snapshot.
+        self._local_media_key: Optional[bytes] = None
+        self._remote_media_key: Optional[bytes] = None
+        self._cipher: Optional[MediaCipher] = None
 
     def _reset_stats(self) -> None:
         self._tx_packets = 0
@@ -198,6 +216,7 @@ class CallSessionManager:
         self._from_mismatch_logged = False
         self._control_closed_logged = False
         self._probe_at = 0.0
+        self._path_started_at = 0.0
 
     def stats(self) -> dict[str, Any]:
         dg = self._dg
@@ -247,6 +266,7 @@ class CallSessionManager:
             "error": s.error,
             "max_bitrate": s.max_bitrate,
             "media_ready": s.media_ready,
+            "media_encrypted": s.media_encrypted,
             "codecs": s.codecs,
             "uses_vp8": self.uses_vp8(),
             "uses_opus": self.uses_opus(),
@@ -267,6 +287,8 @@ class CallSessionManager:
             self._generation += 1
             gen = self._generation
             self._reset_call_runtime()
+            media_key = new_media_key() if media_encryption_available() else None
+            self._local_media_key = media_key
             self.state = CallState(
                 phase=CallPhase.OUTGOING,
                 call_id=call_id,
@@ -280,7 +302,7 @@ class CallSessionManager:
             )
             self._emit("outgoing")
             self._setup_task = asyncio.create_task(
-                self._outgoing_setup(gen, peer, call_id, video, prefs),
+                self._outgoing_setup(gen, peer, call_id, video, prefs, media_key),
                 name="call-outgoing-setup",
             )
             return self.state
@@ -294,6 +316,7 @@ class CallSessionManager:
             peer = self.state.peer
             call_id = self.state.call_id
             remote_token = self.state.remote_datagram_b64
+            remote_key = self._remote_media_key
             gen = self._generation
             setup = self._setup_task
 
@@ -336,11 +359,19 @@ class CallSessionManager:
             token = datagram_token(dg)
             negotiated = intersect_codecs(local_offer_codecs(), self.state.codecs)
             self.state.codecs = negotiated
+            # Answer with a key only when the inviter offered one: an old client
+            # would not know what to do with ours.
+            local_key = (
+                new_media_key()
+                if remote_key is not None and media_encryption_available()
+                else None
+            )
             accept = CallAccept(
                 call_id=call_id,
                 codecs=negotiated,
                 max_bitrate=prefs.max_bitrate_bps,
                 datagram_b32=token,
+                media_key=local_key.hex() if local_key else "",
             )
 
         ok = await self.send_signal(peer, accept.encode())
@@ -351,6 +382,16 @@ class CallSessionManager:
                 await self._teardown_unlocked("accept signal failed")
                 raise RuntimeError("Could not send CALL_ACCEPT")
             self._apply_remote_token(remote_token or "", gen)
+            if local_key is not None and remote_key is not None:
+                self._local_media_key = local_key
+                self._cipher = MediaCipher.for_call(
+                    call_id,
+                    inviter_key=remote_key,
+                    accepter_key=local_key,
+                    is_inviter=False,
+                    call_hash=call_id_hash16(call_id),
+                )
+            self.state.media_encrypted = self._cipher is not None
             self.state.phase = CallPhase.ACTIVE
             self._emit("active")
             await self._send_media_state_unlocked()
@@ -443,6 +484,12 @@ class CallSessionManager:
                 key: seen for key, seen in self._invite_peer_at.items() if seen >= cutoff
             }
 
+    async def _send_signal_quietly(self, peer: str, payload: str) -> None:
+        try:
+            await self.send_signal(peer, payload)
+        except Exception:
+            logger.debug("Call signal send failed", exc_info=True)
+
     async def handle_signal(self, peer: str, payload: str) -> bool:
         parsed = parse_call_signal(payload)
         if parsed is None:
@@ -453,6 +500,14 @@ class CallSessionManager:
             if not valid_datagram_token(parsed.datagram_b32):
                 logger.debug("Ignoring call invite with a rejected datagram address")
                 return True
+            if parsed.media_key_malformed:
+                logger.debug("Ignoring call invite with a malformed media key")
+                return True
+            if not parsed.media_key and not ALLOW_PLAINTEXT_MEDIA:
+                await self._send_signal_quietly(
+                    peer, CallReject(parsed.call_id, PLAINTEXT_REFUSED).encode()
+                )
+                return True
             async with self._lock:
                 if self.state.phase != CallPhase.IDLE or not self._invite_allowed(peer):
                     busy_peer = peer
@@ -462,6 +517,9 @@ class CallSessionManager:
                     self._generation += 1
                     gen = self._generation
                     self._reset_call_runtime()
+                    self._remote_media_key = (
+                        bytes.fromhex(parsed.media_key) if parsed.media_key else None
+                    )
                     self.state = CallState(
                         phase=CallPhase.INCOMING,
                         call_id=parsed.call_id,
@@ -486,8 +544,26 @@ class CallSessionManager:
             if parsed.kind == CALL_ACCEPT:
                 if self.state.phase != CallPhase.OUTGOING or parsed.call_id != self.state.call_id:
                     return True
-                if not valid_datagram_token(parsed.datagram_b32):
+                if not valid_datagram_token(parsed.datagram_b32) or parsed.media_key_malformed:
                     return True
+                cipher: Optional[MediaCipher] = None
+                if parsed.media_key and self._local_media_key is not None:
+                    cipher = MediaCipher.for_call(
+                        self.state.call_id,
+                        inviter_key=self._local_media_key,
+                        accepter_key=bytes.fromhex(parsed.media_key),
+                        is_inviter=True,
+                        call_hash=call_id_hash16(self.state.call_id),
+                    )
+                elif not ALLOW_PLAINTEXT_MEDIA:
+                    call_id = self.state.call_id
+                    self.state.error = PLAINTEXT_REFUSED
+                    await self._begin_teardown_unlocked(PLAINTEXT_REFUSED)
+                    await self._finish_teardown_unlocked(PLAINTEXT_REFUSED)
+                    await self._send_signal_quietly(peer, CallHangup(call_id).encode())
+                    return True
+                self._cipher = cipher
+                self.state.media_encrypted = cipher is not None
                 self.state.remote_datagram_b64 = parsed.datagram_b32
                 self.state.codecs = intersect_codecs(
                     local_offer_codecs(), parsed.codecs or self.state.codecs
@@ -562,6 +638,7 @@ class CallSessionManager:
         call_id: str,
         video: bool,
         prefs: CallPrefs,
+        media_key: Optional[bytes] = None,
     ) -> Optional[DatagramSession]:
         dg: Optional[DatagramSession] = None
         try:
@@ -578,6 +655,7 @@ class CallSessionManager:
                 codecs=local_offer_codecs(),
                 max_bitrate=prefs.max_bitrate_bps,
                 datagram_b32=token,
+                media_key=media_key.hex() if media_key else "",
             )
             ok = await self.send_signal(peer, invite.encode())
             async with self._lock:
@@ -646,7 +724,14 @@ class CallSessionManager:
         if self._rx_packets > 0:
             return False
         now = time.monotonic()
-        if now - self._probe_at < 1.0:
+        if not self._path_started_at:
+            self._path_started_at = now
+        interval = (
+            PROBE_INTERVAL_S
+            if now - self._path_started_at < PROBE_SLOW_AFTER_S
+            else PROBE_SLOW_INTERVAL_S
+        )
+        if now - self._probe_at < interval:
             return True
         self._probe_at = now
         return False
@@ -670,6 +755,7 @@ class CallSessionManager:
                 self._emit("media_error")
             return
         call_hash = call_id_hash16(self.state.call_id)
+        cipher = self._cipher
         now = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
         is_audio = ptype in (TYPE_OPUS, TYPE_PCM16)
         if is_audio:
@@ -712,7 +798,7 @@ class CallSessionManager:
             if i and not is_audio:
                 await asyncio.sleep(VIDEO_FRAGMENT_PACE_S)
             try:
-                await dg.send(target, pkt.encode())
+                await dg.send(target, cipher.seal(pkt) if cipher is not None else pkt.encode())
                 self._tx_packets += 1
             except Exception:
                 self._tx_dropped += 1
@@ -723,18 +809,23 @@ class CallSessionManager:
         if self.state.phase != CallPhase.ACTIVE or not self.state.call_id:
             self._rx_dropped += 1
             return
-        pkt = decode_media_packet(payload)
-        if pkt is None:
-            self._rx_dropped += 1
-            return
-        if pkt.call_hash != call_id_hash16(self.state.call_id):
-            self._rx_dropped += 1
-            return
         if not same_datagram_sender(from_dest, self.state.remote_datagram_b64):
             self._rx_dropped += 1
             if not self._from_mismatch_logged:
                 self._from_mismatch_logged = True
                 logger.info("Dropping call media: sender does not match the peer")
+            return
+        cipher = self._cipher
+        if cipher is not None:
+            # Authenticates the packet, ties it to this call and drops repeats.
+            # A plaintext I2C2 packet is not accepted on an encrypted call.
+            pkt = cipher.open(payload)
+        else:
+            pkt = decode_media_packet(payload)
+            if pkt is not None and pkt.call_hash != call_id_hash16(self.state.call_id):
+                pkt = None
+        if pkt is None:
+            self._rx_dropped += 1
             return
         self._rx_packets += 1
         if not self._first_rx_logged:
@@ -780,8 +871,14 @@ class CallSessionManager:
         opts["outbound.backupQuantity"] = str(CALL_TUNNEL_BACKUP_QUANTITY)
         return opts
 
+    def _clear_media_keys(self) -> None:
+        self._local_media_key = None
+        self._remote_media_key = None
+        self._cipher = None
+
     def _reset_call_runtime(self) -> None:
         self._reset_stats()
+        self._clear_media_keys()
         self._reassembler = FrameReassembler()
         self._remote_b64_cache.clear()
         self._resolve_failures = 0
@@ -907,8 +1004,9 @@ class CallSessionManager:
         peer = self.state.peer
         call_id = self.state.call_id
         err = self.state.error
-        keep_err = reason in ("rejected", "signal failed", "setup failed")
+        keep_err = reason in ("rejected", "signal failed", "setup failed", PLAINTEXT_REFUSED)
         self.state = CallState(error=err if keep_err else "")
+        self._clear_media_keys()
         self._reassembler = FrameReassembler()
         task = self._resolve_task
         self._resolve_task = None

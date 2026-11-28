@@ -222,6 +222,7 @@ _EN: dict[str, str] = {
     "call.mic_denied": "microphone access denied",
     "call.cam_denied": "Camera access denied (System Settings > Privacy & Security)",
     "call.media_error": "media link closed",
+    "call.unencrypted": "not encrypted (peer's app is outdated)",
     "diag.clock_skew": (
         "The system clock differs too much from network time. Enable automatic "
         "time synchronization and restart."
@@ -457,6 +458,7 @@ _RU: dict[str, str] = {
     "call.stats": "TX {tx} / RX {rx}",
     "call.quality_live": "{edge}p · {fps} к/с · {kbps} кбит/с",
     "call.mic_denied": "нет доступа к микрофону",
+    "call.unencrypted": "без шифрования (у собеседника старая версия)",
     "call.cam_denied": "Нет доступа к камере (Системные настройки > Конфиденциальность)",
     "call.media_error": "медиа-канал закрыт",
     "diag.clock_skew": (

@@ -106,4 +106,46 @@ class CallSignalsTest {
         assertEquals(0, reassembler.pendingCount)
         assertEquals(1, reassembler.droppedFrames)
     }
+
+    @Test
+    fun mediaKeyTravelsAsTrailingField() {
+        val key = "ab".repeat(32)
+        val dest = "R".repeat(100)
+        val invite = CallSignals.buildInvite("1-abc", true, "opus,vp8", 300_000, dest, key)
+        assertEquals("CALL_INVITE|1-abc|video|opus,vp8|300000|$dest|k=$key", invite)
+        val parsedInvite = CallSignals.parse(invite)!!
+        assertEquals(key, parsedInvite.mediaKey)
+        assertFalse(parsedInvite.mediaKeyMalformed)
+        assertEquals(dest, parsedInvite.datagramB32)
+
+        val accept = CallSignals.buildAccept("1-abc", "opus,jpeg", 250_000, dest, key)
+        assertEquals("CALL_ACCEPT|1-abc|opus,jpeg|250000|$dest|k=$key", accept)
+        val parsedAccept = CallSignals.parse(accept)!!
+        assertEquals(key, parsedAccept.mediaKey)
+        assertEquals(dest, parsedAccept.datagramB32)
+
+        // Unknown trailing fields from a future version are skipped.
+        assertEquals(key, CallSignals.parse("CALL_ACCEPT|1-abc|opus|320000|$dest|x=1|k=$key|y=2")!!.mediaKey)
+    }
+
+    @Test
+    fun signalWithoutMediaKeyIsUnchanged() {
+        val dest = "R".repeat(100)
+        val invite = CallSignals.buildInvite("1-abc", false, "opus,jpeg", 320_000, dest)
+        assertEquals("CALL_INVITE|1-abc|audio|opus,jpeg|320000|$dest", invite)
+        val parsed = CallSignals.parse(invite)!!
+        assertEquals("", parsed.mediaKey)
+        assertFalse(parsed.mediaKeyMalformed)
+        assertEquals("CALL_ACCEPT|1-abc|opus|1|$dest", CallSignals.buildAccept("1-abc", "opus", 1, dest))
+    }
+
+    @Test
+    fun malformedMediaKeyIsFlaggedNotTreatedAsAbsent() {
+        val dest = "R".repeat(100)
+        for (bad in listOf("", "ab".repeat(31), "ab".repeat(33), "AB".repeat(32), "zz".repeat(32))) {
+            val parsed = CallSignals.parse("CALL_INVITE|1-abc|audio|opus|320000|$dest|k=$bad")!!
+            assertEquals("", parsed.mediaKey)
+            assertTrue(bad, parsed.mediaKeyMalformed)
+        }
+    }
 }

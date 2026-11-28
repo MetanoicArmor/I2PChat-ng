@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "i2pchat/bytes.hpp"
+#include "i2pchat/crypto.hpp"
 #include "i2pchat/encoding.hpp"
 
 #include "i2pchat/groups/coordinator.hpp"
@@ -1651,5 +1652,80 @@ Java_org_i2pchat_android_NativeEngine_nativeSetProfilePassword(JNIEnv* env, jcla
         return utf8_to_jstring(env, "");
     } catch (const std::exception& ex) {
         return utf8_to_jstring(env, ex.what());
+    }
+}
+
+// --- Call media AEAD ---------------------------------------------------------
+//
+// Stateless, so it runs on the calling thread and needs no open profile. Android
+// below API 28 has no ChaCha20-Poly1305 in javax.crypto; libsodium is already
+// linked for the chat channel.
+
+namespace {
+
+i2pchat::Bytes jbytes_to_bytes(JNIEnv* env, jbyteArray array) {
+    i2pchat::Bytes out;
+    if (array == nullptr) {
+        return out;
+    }
+    const jsize size = env->GetArrayLength(array);
+    out.resize(static_cast<std::size_t>(size));
+    if (size > 0) {
+        env->GetByteArrayRegion(array, 0, size, reinterpret_cast<jbyte*>(out.data()));
+    }
+    return out;
+}
+
+jbyteArray bytes_to_jbytes(JNIEnv* env, const i2pchat::Bytes& data) {
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(data.size()));
+    if (out == nullptr) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return nullptr;
+    }
+    if (!data.empty()) {
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(data.size()),
+                                reinterpret_cast<const jbyte*>(data.data()));
+    }
+    return out;
+}
+
+}  // namespace
+
+/// Returns ciphertext || tag, or null when the key or nonce has the wrong size.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_i2pchat_android_NativeEngine_nativeAeadSeal(JNIEnv* env, jclass, jbyteArray j_key,
+                                                     jbyteArray j_nonce, jbyteArray j_aad,
+                                                     jbyteArray j_plain) {
+    try {
+        const i2pchat::Bytes key = jbytes_to_bytes(env, j_key);
+        const i2pchat::Bytes nonce = jbytes_to_bytes(env, j_nonce);
+        const i2pchat::Bytes aad = jbytes_to_bytes(env, j_aad);
+        const i2pchat::Bytes plain = jbytes_to_bytes(env, j_plain);
+        return bytes_to_jbytes(
+            env, i2pchat::crypto::aead_seal(i2pchat::ByteView(key), i2pchat::ByteView(nonce),
+                                            i2pchat::ByteView(aad), i2pchat::ByteView(plain)));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+/// Returns the plaintext, or null when the packet does not authenticate.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_i2pchat_android_NativeEngine_nativeAeadOpen(JNIEnv* env, jclass, jbyteArray j_key,
+                                                     jbyteArray j_nonce, jbyteArray j_aad,
+                                                     jbyteArray j_sealed) {
+    try {
+        const i2pchat::Bytes key = jbytes_to_bytes(env, j_key);
+        const i2pchat::Bytes nonce = jbytes_to_bytes(env, j_nonce);
+        const i2pchat::Bytes aad = jbytes_to_bytes(env, j_aad);
+        const i2pchat::Bytes sealed = jbytes_to_bytes(env, j_sealed);
+        const std::optional<i2pchat::Bytes> plain =
+            i2pchat::crypto::aead_open(i2pchat::ByteView(key), i2pchat::ByteView(nonce),
+                                       i2pchat::ByteView(aad), i2pchat::ByteView(sealed));
+        return plain.has_value() ? bytes_to_jbytes(env, *plain) : nullptr;
+    } catch (...) {
+        return nullptr;
     }
 }

@@ -142,6 +142,13 @@ fun CallFullScreen(bridge: ChatBridge, call: CallUiState) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (call.phase == CallPhase.Active && !call.mediaEncrypted) {
+                        Text(
+                            stringResource(R.string.call_unencrypted),
+                            color = Color(0xFFFFB74D),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
                 IconButton(onClick = { showSettings = true }) {
                     Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.call_settings), tint = Color.White)

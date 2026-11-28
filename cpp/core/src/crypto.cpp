@@ -155,6 +155,41 @@ std::optional<Bytes> decrypt_message(ByteView key, ByteView ciphertext) {
     return out;
 }
 
+Bytes aead_seal(ByteView key, ByteView nonce, ByteView aad, ByteView plaintext) {
+    require_initialized();
+    require_size(key, crypto_aead_chacha20poly1305_ietf_KEYBYTES, "AEAD key");
+    require_size(nonce, crypto_aead_chacha20poly1305_ietf_NPUBBYTES, "AEAD nonce");
+
+    Bytes out(plaintext.size() + crypto_aead_chacha20poly1305_ietf_ABYTES);
+    unsigned long long written = 0;
+    if (crypto_aead_chacha20poly1305_ietf_encrypt(out.data(), &written, plaintext.data(),
+                                                  plaintext.size(), aad.data(), aad.size(),
+                                                  nullptr, nonce.data(), key.data()) != 0) {
+        throw CryptoError("AEAD encryption failed");
+    }
+    out.resize(static_cast<std::size_t>(written));
+    return out;
+}
+
+std::optional<Bytes> aead_open(ByteView key, ByteView nonce, ByteView aad,
+                               ByteView sealed) {
+    require_initialized();
+    require_size(key, crypto_aead_chacha20poly1305_ietf_KEYBYTES, "AEAD key");
+    require_size(nonce, crypto_aead_chacha20poly1305_ietf_NPUBBYTES, "AEAD nonce");
+    if (sealed.size() < crypto_aead_chacha20poly1305_ietf_ABYTES) {
+        return std::nullopt;
+    }
+    Bytes out(sealed.size() - crypto_aead_chacha20poly1305_ietf_ABYTES);
+    unsigned long long written = 0;
+    if (crypto_aead_chacha20poly1305_ietf_decrypt(out.data(), &written, nullptr,
+                                                  sealed.data(), sealed.size(), aad.data(),
+                                                  aad.size(), nonce.data(), key.data()) != 0) {
+        return std::nullopt;
+    }
+    out.resize(static_cast<std::size_t>(written));
+    return out;
+}
+
 SigningKeyPair generate_signing_keypair() {
     require_initialized();
     Bytes seed = random_bytes(kEd25519SeedSize);

@@ -150,4 +150,18 @@ object NativeEngine {
     @JvmStatic external fun nativeSetRetention(maxMessages: Int, maxAgeDays: Int)
     /** Empty string removes the password. Returns an error message, or empty on success. */
     @JvmStatic external fun nativeSetProfilePassword(password: String): String
+    /** ChaCha20-Poly1305 (RFC 8439): ciphertext || tag, or null for a wrong key or nonce size. */
+    @JvmStatic external fun nativeAeadSeal(
+        key: ByteArray,
+        nonce: ByteArray,
+        aad: ByteArray,
+        plain: ByteArray,
+    ): ByteArray?
+    /** Plaintext, or null when the input does not authenticate. */
+    @JvmStatic external fun nativeAeadOpen(
+        key: ByteArray,
+        nonce: ByteArray,
+        aad: ByteArray,
+        sealed: ByteArray,
+    ): ByteArray?
 }

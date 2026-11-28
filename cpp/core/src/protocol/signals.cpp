@@ -176,6 +176,14 @@ Signal parse_signal(std::string_view body) {
         }
         return signal;
     }
+    // Call signals are matched by prefix and must be tested before the bare
+    // substring checks below: a CALL_INVITE carries a base64 destination, and
+    // base64 can spell "QUIT". The reference tests `CALL_` at this point too.
+    if (signal.payload.rfind("CALL_", 0) == 0) {
+        signal.kind = SignalKind::CallSignal;
+        signal.well_formed = true;
+        return signal;
+    }
     if (const auto tail = tail_after(signal.payload, "REJECT_FILE|")) {
         signal.kind = SignalKind::RejectFile;
         signal.name = trim(split(*tail, '|').front());
@@ -194,11 +202,6 @@ Signal parse_signal(std::string_view body) {
     }
     if (signal.payload.find("AVATAR_REQUEST") != std::string::npos) {
         signal.kind = SignalKind::AvatarRequest;
-        signal.well_formed = true;
-        return signal;
-    }
-    if (signal.payload.rfind("CALL_", 0) == 0) {
-        signal.kind = SignalKind::CallSignal;
         signal.well_formed = true;
         return signal;
     }

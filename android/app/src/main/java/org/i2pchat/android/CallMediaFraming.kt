@@ -8,10 +8,15 @@ import java.nio.ByteOrder
  * magic(4) callHash(16) seq(4) tsMs(4) type(1) flags(1) fragIdx(1) fragTotal(1) payload.
  *
  * MAX_PAYLOAD stays well below i2pd's 8192-byte SAM control socket buffer.
+ *
+ * `I2C2` is the plaintext form kept for peers that predate media encryption.
+ * Two current clients wrap the same fields in `I2C3`, see [CallMediaCrypto].
  */
 object CallMediaFraming {
     val MAGIC = byteArrayOf('I'.code.toByte(), '2'.code.toByte(), 'C'.code.toByte(), '2'.code.toByte())
     const val HEADER_SIZE = 32
+    /** seq(4) tsMs(4) type(1) flags(1) fragIdx(1) fragTotal(1) */
+    const val BODY_HEADER_SIZE = 12
     const val MAX_PAYLOAD = 3_500
     const val MAX_FRAGMENTS = 255
     const val TYPE_OPUS = 1
@@ -79,13 +84,11 @@ object CallMediaFraming {
         val fragIdx: Int = 0,
         val fragTotal: Int = 1,
     ) {
-        fun encode(): ByteArray {
-            require(callHash.size == 16)
+        /** Everything after magic and call hash. `I2C3` encrypts exactly this. */
+        fun encodeBody(): ByteArray {
             require(payload.size <= if (type == TYPE_PARITY) MAX_PACKET_PAYLOAD else MAX_PAYLOAD)
             require(fragTotal in 1..MAX_FRAGMENTS && fragIdx in 0 until fragTotal)
-            val buf = ByteBuffer.allocate(HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
-            buf.put(MAGIC)
-            buf.put(callHash)
+            val buf = ByteBuffer.allocate(BODY_HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
             buf.putInt(seq)
             buf.putInt(tsMs)
             buf.put(type.toByte())
@@ -95,15 +98,28 @@ object CallMediaFraming {
             buf.put(payload)
             return buf.array()
         }
+
+        fun encode(): ByteArray {
+            require(callHash.size == 16)
+            val body = encodeBody()
+            val out = ByteArray(MAGIC.size + callHash.size + body.size)
+            System.arraycopy(MAGIC, 0, out, 0, MAGIC.size)
+            System.arraycopy(callHash, 0, out, MAGIC.size, callHash.size)
+            System.arraycopy(body, 0, out, MAGIC.size + callHash.size, body.size)
+            return out
+        }
     }
 
     fun decode(data: ByteArray): Packet? {
-        if (data.size < HEADER_SIZE || data.size > HEADER_SIZE + MAX_PACKET_PAYLOAD) return null
+        if (data.size < HEADER_SIZE) return null
         if (!data.copyOfRange(0, 4).contentEquals(MAGIC)) return null
-        val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
-        buf.position(4)
-        val hash = ByteArray(16)
-        buf.get(hash)
+        return decodeBody(data.copyOfRange(4, 20), data.copyOfRange(20, data.size))
+    }
+
+    /** Parses the part of a packet that follows magic and call hash. */
+    fun decodeBody(callHash: ByteArray, body: ByteArray): Packet? {
+        if (body.size < BODY_HEADER_SIZE || body.size > BODY_HEADER_SIZE + MAX_PACKET_PAYLOAD) return null
+        val buf = ByteBuffer.wrap(body).order(ByteOrder.BIG_ENDIAN)
         val seq = buf.int
         val ts = buf.int
         val type = buf.get().toInt() and 0xff
@@ -111,10 +127,10 @@ object CallMediaFraming {
         val idx = buf.get().toInt() and 0xff
         val total = buf.get().toInt() and 0xff
         if (total < 1 || idx >= total) return null
-        val payload = data.copyOfRange(HEADER_SIZE, data.size)
+        val payload = body.copyOfRange(BODY_HEADER_SIZE, body.size)
         val limit = if (type == TYPE_PARITY) MAX_PACKET_PAYLOAD else MAX_PAYLOAD
         if (payload.size > limit) return null
-        return Packet(hash, seq, ts, type, flags, payload, idx, total)
+        return Packet(callHash, seq, ts, type, flags, payload, idx, total)
     }
 
     /** Split into chunks of at most [maxChunk] bytes (always at least one chunk). */

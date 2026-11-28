@@ -67,6 +67,20 @@ Bytes encrypt_message_with_nonce(ByteView key, ByteView plaintext, ByteView nonc
 /// Returns nullopt when authentication fails.
 std::optional<Bytes> decrypt_message(ByteView key, ByteView ciphertext);
 
+// --- AEAD for call media (ChaCha20-Poly1305, RFC 8439) ----------------------
+
+inline constexpr std::size_t kAeadKeySize = 32;
+inline constexpr std::size_t kAeadNonceSize = 12;
+inline constexpr std::size_t kAeadTagSize = 16;
+
+/// Output is ciphertext || tag(16). The caller owns nonce uniqueness: call
+/// media uses a per-direction packet counter (see i2pchat/core/call_crypto.py).
+Bytes aead_seal(ByteView key, ByteView nonce, ByteView aad, ByteView plaintext);
+
+/// Returns nullopt when authentication fails or the input is too short.
+std::optional<Bytes> aead_open(ByteView key, ByteView nonce, ByteView aad,
+                               ByteView sealed);
+
 // --- Ed25519 ----------------------------------------------------------------
 
 struct SigningKeyPair {

@@ -7,6 +7,9 @@ Every datagram carries one fragment of a media frame::
 A frame larger than ``MAX_PAYLOAD`` is split into ``frag_total`` datagrams that
 share ``seq``. ``FrameReassembler`` rebuilds frames on the receiving side and
 drops incomplete ones after a timeout (I2P datagrams may be lost or reordered).
+
+``I2C2`` is the plaintext form kept for peers that predate media encryption.
+Two current clients wrap the same fields in ``I2C3`` (see ``call_crypto``).
 """
 
 from __future__ import annotations
@@ -55,6 +58,8 @@ def completed_ptype(pkt: "MediaPacket") -> int:
     return pkt.ptype
 
 
+# seq, ts_ms, ptype, flags, frag_idx, frag_total
+_BODY_HEADER = struct.Struct(">IIBBBB")
 PARITY_HEADER = struct.Struct(">BBI")
 # Parity datagram = fragment-sized XOR + its small header.
 MAX_PACKET_PAYLOAD = MAX_PAYLOAD + PARITY_HEADER.size
@@ -77,19 +82,15 @@ class MediaPacket:
     frag_idx: int = 0
     frag_total: int = 1
 
-    def encode(self) -> bytes:
-        if len(self.call_hash) != 16:
-            raise ValueError("call_hash must be 16 bytes")
+    def encode_body(self) -> bytes:
+        """Everything after magic and call hash. ``I2C3`` encrypts exactly this."""
         limit = MAX_PACKET_PAYLOAD if self.ptype == TYPE_PARITY else MAX_PAYLOAD
         if len(self.payload) > limit:
             raise ValueError("payload too large")
         if not (1 <= self.frag_total <= MAX_FRAGMENTS and 0 <= self.frag_idx < self.frag_total):
             raise ValueError("invalid fragment index/total")
         return (
-            MAGIC
-            + self.call_hash
-            + struct.pack(
-                ">IIBBBB",
+            _BODY_HEADER.pack(
                 self.seq & 0xFFFFFFFF,
                 self.ts_ms & 0xFFFFFFFF,
                 self.ptype & 0xFF,
@@ -100,17 +101,26 @@ class MediaPacket:
             + self.payload
         )
 
+    def encode(self) -> bytes:
+        if len(self.call_hash) != 16:
+            raise ValueError("call_hash must be 16 bytes")
+        return MAGIC + self.call_hash + self.encode_body()
+
 
 def decode_media_packet(data: bytes) -> Optional[MediaPacket]:
     if len(data) < HEADER_SIZE or data[:4] != MAGIC:
         return None
-    if len(data) > HEADER_SIZE + MAX_PACKET_PAYLOAD:
+    return decode_media_body(data[4:20], data[20:])
+
+
+def decode_media_body(call_hash: bytes, body: bytes) -> Optional[MediaPacket]:
+    """Parse the part of a packet that follows magic and call hash."""
+    if len(body) < _BODY_HEADER.size or len(body) > _BODY_HEADER.size + MAX_PACKET_PAYLOAD:
         return None
-    call_hash = data[4:20]
-    seq, ts_ms, ptype, flags, frag_idx, frag_total = struct.unpack(">IIBBBB", data[20:32])
+    seq, ts_ms, ptype, flags, frag_idx, frag_total = _BODY_HEADER.unpack_from(body)
     if frag_total < 1 or frag_idx >= frag_total:
         return None
-    payload = data[HEADER_SIZE:]
+    payload = body[_BODY_HEADER.size :]
     limit = MAX_PACKET_PAYLOAD if ptype == TYPE_PARITY else MAX_PAYLOAD
     if len(payload) > limit:
         return None

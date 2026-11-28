@@ -299,6 +299,7 @@
     <string name="call_incoming_audio">Входящий голосовой звонок</string>
     <string name="call_incoming_video">Входящий видеозвонок. При ответе камера включится.</string>
     <string name="call_connected">Соединено</string>
+    <string name="call_unencrypted">Без шифрования: у собеседника старая версия приложения</string>
     <string name="call_in_call">В звонке</string>
     <string name="call_remote_video">Собеседник</string>
     <string name="call_remote_cam_off">Камера собеседника выключена</string>

@@ -61,8 +61,34 @@ _B32_HOST_RE = re.compile(r"^[a-z2-7]{52}$")
 _FULL_DEST_RE = re.compile(r"^[A-Za-z0-9~=-]{80,1024}$")
 
 
+# Per-call media key: 32 bytes as lowercase hex, in a trailing ``k=`` field of
+# CALL_INVITE and CALL_ACCEPT. Older peers ignore fields past the address.
+_MEDIA_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+_MEDIA_KEY_FIELD = "k="
+
+
 def valid_call_id(call_id: str) -> bool:
     return _CALL_ID_RE.fullmatch(call_id or "") is not None
+
+
+def valid_media_key(key_hex: str) -> bool:
+    return _MEDIA_KEY_RE.fullmatch(key_hex or "") is not None
+
+
+def _media_key_suffix(key_hex: str) -> str:
+    return f"|{_MEDIA_KEY_FIELD}{key_hex}" if key_hex else ""
+
+
+def _find_media_key(extra: list[str]) -> tuple[str, bool]:
+    """``(key_hex, malformed)`` from the fields after the datagram address."""
+    for field in extra:
+        field = field.strip()
+        if field.startswith(_MEDIA_KEY_FIELD):
+            key_hex = field[len(_MEDIA_KEY_FIELD) :]
+            if valid_media_key(key_hex):
+                return key_hex, False
+            return "", True
+    return "", False
 
 
 def valid_datagram_token(token: str) -> bool:
@@ -117,12 +143,15 @@ class CallInvite:
     codecs: str
     max_bitrate: int
     datagram_b32: str
+    # Hex media key; empty offers the plaintext framing only.
+    media_key: str = ""
 
     def encode(self) -> str:
         media = "video" if self.want_video else "audio"
         return (
             f"{CALL_INVITE}|{self.call_id}|{media}|{self.codecs}|"
             f"{int(self.max_bitrate)}|{self.datagram_b32}"
+            f"{_media_key_suffix(self.media_key)}"
         )
 
 
@@ -132,11 +161,13 @@ class CallAccept:
     codecs: str
     max_bitrate: int
     datagram_b32: str
+    media_key: str = ""
 
     def encode(self) -> str:
         return (
             f"{CALL_ACCEPT}|{self.call_id}|{self.codecs}|"
             f"{int(self.max_bitrate)}|{self.datagram_b32}"
+            f"{_media_key_suffix(self.media_key)}"
         )
 
 
@@ -190,6 +221,11 @@ class ParsedCallSignal:
     cam: bool = False
     screen: bool = False
     spk: bool = True
+    # Hex media key from INVITE/ACCEPT; empty when the peer sent none.
+    media_key: str = ""
+    # A ``k=`` field was present but is not a key. The signal must be dropped:
+    # treating it as "no key" would quietly turn encryption off.
+    media_key_malformed: bool = False
 
 
 def parse_call_signal(payload: str) -> Optional[ParsedCallSignal]:
@@ -200,6 +236,7 @@ def parse_call_signal(payload: str) -> Optional[ParsedCallSignal]:
     kind = parts[0]
     if kind == CALL_INVITE and len(parts) >= 6:
         media = parts[2].strip().lower()
+        key_hex, malformed = _find_media_key(parts[6:])
         return ParsedCallSignal(
             kind=kind,
             call_id=parts[1].strip(),
@@ -208,14 +245,19 @@ def parse_call_signal(payload: str) -> Optional[ParsedCallSignal]:
             codecs=parts[3].strip() or DEFAULT_CODECS,
             max_bitrate=_int(parts[4], 320_000),
             datagram_b32=parts[5].strip(),
+            media_key=key_hex,
+            media_key_malformed=malformed,
         )
     if kind == CALL_ACCEPT and len(parts) >= 5:
+        key_hex, malformed = _find_media_key(parts[5:])
         return ParsedCallSignal(
             kind=kind,
             call_id=parts[1].strip(),
             codecs=parts[2].strip() or DEFAULT_CODECS,
             max_bitrate=_int(parts[3], 320_000),
             datagram_b32=parts[4].strip(),
+            media_key=key_hex,
+            media_key_malformed=malformed,
         )
     if kind == CALL_REJECT and len(parts) >= 2:
         return ParsedCallSignal(
