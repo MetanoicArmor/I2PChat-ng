@@ -265,15 +265,23 @@ class AudioSeqTracker {
     }
 }
 
-/** Cheap loss concealment for codecs without PLC access: repeat the last frame, fading out. */
+/**
+ * Hide a loss without looping the last waveform. Repeating a 20 ms frame is a
+ * tone; two faded copies and then silence are not.
+ */
 fun concealFrames(last: ShortArray, missing: Int): List<ShortArray> {
     if (last.isEmpty() || missing <= 0) return emptyList()
     val out = ArrayList<ShortArray>(missing)
-    var gain = 0.7f
-    repeat(missing) {
+    var gain = 0.45f
+    val faded = minOf(missing, 2)
+    repeat(faded) {
         val f = ShortArray(last.size) { i -> (last[i] * gain).toInt().toShort() }
         out.add(f)
-        gain *= 0.7f
+        gain *= 0.2f
+    }
+    if (missing > faded) {
+        val silence = ShortArray(last.size)
+        repeat(missing - faded) { out.add(silence) }
     }
     return out
 }

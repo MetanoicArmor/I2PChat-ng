@@ -16,6 +16,7 @@ from i2pchat.core.call_media import (
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     AudioCodec,
+    EchoGate,
     jpeg_from_qimage,
     qimage_from_jpeg,
 )
@@ -79,10 +80,10 @@ PLAY_PREBUFFER_MAX_MS = 400
 PLAY_PREBUFFER_STEP_UP_MS = 40
 PLAY_PREBUFFER_STEP_DOWN_MS = 20
 PLAY_PREBUFFER_CALM_S = 20.0
-# Opus expected-loss hint (drives in-band FEC redundancy).
-OPUS_LOSS_BASE_PCT = 20
+# Opus expected-loss hint. High values starve the main signal and it rings.
+OPUS_LOSS_BASE_PCT = 10
 OPUS_LOSS_PER_LEVEL_PCT = 4
-OPUS_LOSS_MAX_PCT = 40
+OPUS_LOSS_MAX_PCT = 25
 
 # Радиусы как у главного чата (ChatSurface / menus / buttons): macOS-style chrome.
 # Кратно сетке UI: surface 14, content 12, controls 9.
@@ -814,6 +815,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._prebuf_ms = PLAY_PREBUFFER_MS
         self._prebuf_changed_at = 0.0
         self._last_play_data = 0.0
+        self._echo = EchoGate()
         self._media_epoch = 0
         self._mic_denied = False
         self._cam_denied = False
@@ -1664,6 +1666,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._play_started = False
         self._prebuf_ms = PLAY_PREBUFFER_MS
         self._prebuf_changed_at = 0.0
+        self._echo.reset()
         self._video_inflight = False
 
     def _poll_audio(self) -> None:
@@ -1685,6 +1688,9 @@ class CallOverlayWidget(QtWidgets.QWidget):
         while len(self._pcm_buf) >= frame_bytes:
             chunk = bytes(self._pcm_buf[:frame_bytes])
             del self._pcm_buf[:frame_bytes]
+            # The speaker has no echo canceller. Drop the far end out of the mic
+            # so it is not sent back and heard again a moment later.
+            chunk = self._echo.apply(chunk, time.monotonic())
             encoded, is_opus = self._codec.encode(
                 chunk, allow_opus=bool(snap.get("uses_opus", True))
             )
@@ -1749,7 +1755,9 @@ class CallOverlayWidget(QtWidgets.QWidget):
         n -= n % 2
         if n <= 0:
             return
-        io.write(bytes(self._play_buf[:n]))
+        played = bytes(self._play_buf[:n])
+        self._echo.note_far(played, now)
+        io.write(played)
         del self._play_buf[:n]
 
     def _send_jpeg_task(self, jpeg: bytes) -> None:

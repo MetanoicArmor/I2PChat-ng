@@ -17,6 +17,74 @@ SAMPLE_RATE = 16000
 CHANNELS = 1
 FRAME_MS = 20
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
+_SILENCE_FRAME = b"\x00" * (SAMPLES_PER_FRAME * 2)
+
+
+def pcm16_rms(pcm: bytes) -> float:
+    """RMS of little-endian PCM16. Empty input is 0."""
+    n = len(pcm) // 2
+    if n <= 0:
+        return 0.0
+    acc = 0
+    for i in range(0, n * 2, 2):
+        s = int.from_bytes(pcm[i : i + 2], "little", signed=True)
+        acc += s * s
+    return (acc / n) ** 0.5
+
+
+def attenuate_pcm16(pcm: bytes, gain: float) -> bytes:
+    """Scale PCM16 by ``gain`` (0..1). Used to keep the mic from sending the speaker."""
+    n = len(pcm) // 2
+    if n <= 0 or gain >= 0.999:
+        return pcm
+    g = 0.0 if gain < 0 else float(gain)
+    out = bytearray(n * 2)
+    for i in range(n):
+        s = int.from_bytes(pcm[2 * i : 2 * i + 2], "little", signed=True)
+        v = int(s * g)
+        if v > 32767:
+            v = 32767
+        elif v < -32768:
+            v = -32768
+        out[2 * i : 2 * i + 2] = int(v).to_bytes(2, "little", signed=True)
+    return bytes(out)
+
+
+class EchoGate:
+    """Turn the mic down while the speaker is busy.
+
+    Qt opens the mic and the speaker as two plain devices, so the peer's voice
+    goes out the speaker, back into the mic and returns a fraction of a second
+    later. That delayed copy is the ringing. This is a suppressor, not a
+    canceller: real local speech that is much louder than the speaker still passes.
+    """
+
+    FAR_RMS = 350.0
+    HANG_S = 0.30
+    GAIN = 0.10
+    DOUBLETALK = 3.0
+
+    def __init__(self) -> None:
+        self._far = 0.0
+        self._until = 0.0
+
+    def reset(self) -> None:
+        self._far = 0.0
+        self._until = 0.0
+
+    def note_far(self, pcm: bytes, now: float) -> None:
+        rms = pcm16_rms(pcm)
+        self._far = self._far * 0.85 + rms * 0.15
+        # Instant level arms the gate; the average is what doubletalk is compared to.
+        if rms >= self.FAR_RMS or self._far >= self.FAR_RMS:
+            self._until = now + self.HANG_S
+
+    def apply(self, pcm: bytes, now: float) -> bytes:
+        if now >= self._until:
+            return pcm
+        if self._far > 0 and pcm16_rms(pcm) > self._far * self.DOUBLETALK:
+            return pcm
+        return attenuate_pcm16(pcm, self.GAIN)
 
 
 def _bundled_codec_dir() -> Optional[Path]:
@@ -132,10 +200,11 @@ class AudioCodec:
     that may be bundled under vendor/codecs), so PCM16 is the fallback transport.
     """
 
-    # Cover at least one lost audio bundle (AUDIO_BUNDLE_FRAMES). A larger gap
-    # is treated as a pause/restart rather than a long stretch of PLC.
-    MAX_CONCEAL_FRAMES = 12
-    DEFAULT_LOSS_PERC = 20
+    # Opus PLC past a couple of frames turns into a tone. Fade that many, then
+    # silence, and treat anything longer than one bundle as a pause.
+    MAX_CONCEAL_FRAMES = 2
+    MAX_GAP_FILL = 12
+    DEFAULT_LOSS_PERC = 10
 
     def __init__(self, bitrate_bps: int = 32_000) -> None:
         self.bitrate_bps = max(12_000, min(64_000, int(bitrate_bps)))
@@ -253,10 +322,11 @@ class AudioCodec:
     ) -> list[bytes]:
         """Decode one datagram that may carry several Opus frames.
 
-        When ``seq_tracked`` a gap is filled by Opus PLC (at most
-        ``MAX_CONCEAL_FRAMES``) and late or duplicate packets are dropped,
-        because the decoder state cannot go backwards. ``gap_frames`` is how
-        many 20 ms frames one missing sequence number stands for.
+        When ``seq_tracked`` a one-frame gap is recovered with in-band FEC.
+        A longer gap fades with a couple of PLC frames and then silence: a
+        long PLC tail rings. Late or duplicate packets are dropped, because
+        the decoder state cannot go backwards. ``gap_frames`` is how many
+        20 ms frames one missing sequence number stands for.
         """
         if not frames:
             return []
@@ -275,12 +345,8 @@ class AudioCodec:
                 self.late_dropped += 1
                 return []
             missing = (gap - 1) * max(1, gap_frames)
-            if 1 <= missing <= self.MAX_CONCEAL_FRAMES:
-                for _ in range(missing - 1):
-                    pcm = self._decode_extra(b"", fec=False)
-                    if pcm:
-                        out.append(pcm)
-                        self.concealed += 1
+            if missing == 1:
+                # In-band FEC recovers exactly the previous 20 ms frame.
                 pcm = self._decode_extra(frames[0], fec=True)
                 if pcm:
                     out.append(pcm)
@@ -290,6 +356,16 @@ class AudioCodec:
                     if pcm:
                         out.append(pcm)
                         self.concealed += 1
+            elif 1 < missing <= self.MAX_GAP_FILL:
+                # A long PLC tail is a ringing tone. Two faded frames, then
+                # silence, keeps the timeline without that resonance.
+                plc_n = min(missing, self.MAX_CONCEAL_FRAMES)
+                for _ in range(plc_n):
+                    pcm = self._decode_extra(b"", fec=False)
+                    if pcm:
+                        out.append(pcm)
+                        self.concealed += 1
+                out.extend([_SILENCE_FRAME] * (missing - plc_n))
         self._last_rx_seq = seq
         for frame in frames:
             pcm = self.decode(frame, opus=True)
