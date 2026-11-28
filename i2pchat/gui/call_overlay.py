@@ -71,7 +71,8 @@ def _qt_multimedia():
 
     return QtMultimedia
 
-PCM_FRAMES_PER_PACKET = 5  # 5 x 20 ms = 100 ms of PCM per datagram
+# One 20 ms frame at 48 kHz is already ~2 KB. Several of them exceed a datagram.
+PCM_FRAMES_PER_PACKET = 1
 # Prebuffer must cover one audio-datagram gap (100 ms) plus I2P jitter.
 PLAY_PREBUFFER_MS = 200
 PLAY_MAX_BUFFER_MS = 700
@@ -80,10 +81,10 @@ PLAY_PREBUFFER_MAX_MS = 400
 PLAY_PREBUFFER_STEP_UP_MS = 40
 PLAY_PREBUFFER_STEP_DOWN_MS = 20
 PLAY_PREBUFFER_CALM_S = 20.0
-# Opus expected-loss hint. High values starve the main signal and it rings.
-OPUS_LOSS_BASE_PCT = 10
-OPUS_LOSS_PER_LEVEL_PCT = 4
-OPUS_LOSS_MAX_PCT = 25
+# Leave FEC off until the path is actually dropping audio.
+OPUS_LOSS_BASE_PCT = 0
+OPUS_LOSS_PER_LEVEL_PCT = 5
+OPUS_LOSS_MAX_PCT = 20
 
 # Радиусы как у главного чата (ChatSurface / menus / buttons): macOS-style chrome.
 # Кратно сетке UI: surface 14, content 12, controls 9.
@@ -1491,7 +1492,13 @@ class CallOverlayWidget(QtWidgets.QWidget):
             if out_dev.isNull():
                 logger.warning("call audio: no default output device")
                 return
-            self._audio_out = QtMultimedia.QAudioSink(out_dev, self._audio_format(), self)
+            fmt = self._audio_format()
+            if not out_dev.isFormatSupported(fmt):
+                logger.warning("call audio: output rejected 48 kHz mono; opening it anyway")
+            self._audio_out = QtMultimedia.QAudioSink(out_dev, fmt, self)
+            # A short device buffer underruns and the backend repeats the last
+            # slice, which is heard as a buzz. Hold about a quarter second.
+            self._audio_out.setBufferSize(SAMPLE_RATE * 2 * 250 // 1000)
             self._audio_out_io = self._audio_out.start()
             logger.info("call audio: output %s", out_dev.description())
         except Exception:

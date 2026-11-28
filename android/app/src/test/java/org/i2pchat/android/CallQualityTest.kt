@@ -170,9 +170,9 @@ class CallQualityTest {
 
     @Test
     fun downsampleAveragesGroups() {
-        val src = shortArrayOf(3, 3, 3, 6, 6, 6)
-        assertArrayEquals(shortArrayOf(3, 6), downsampleTo16k(src, 48_000))
-        assertTrue(src === downsampleTo16k(src, 16_000))
+        val src = shortArrayOf(3, 3, 6, 6)
+        assertArrayEquals(shortArrayOf(3, 6), downsampleTo16k(src, 96_000))
+        assertTrue(src === downsampleTo16k(src, CallAudioFormat.SAMPLE_RATE))
     }
 
     @Test

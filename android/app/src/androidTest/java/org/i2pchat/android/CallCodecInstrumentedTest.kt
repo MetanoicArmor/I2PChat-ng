@@ -22,7 +22,9 @@ class CallCodecInstrumentedTest {
         val packets = ArrayList<ByteArray>()
         var t = 0
         repeat(100) {
-            val pcm = ShortArray(frame) { i -> (sin(2 * PI * 440 * (t + i) / 16000.0) * 8000).toInt().toShort() }
+            val pcm = ShortArray(frame) { i ->
+                (sin(2 * PI * 440 * (t + i) / CallAudioFormat.SAMPLE_RATE) * 8000).toInt().toShort()
+            }
             t += frame
             packets += enc.encode(pcm)
         }

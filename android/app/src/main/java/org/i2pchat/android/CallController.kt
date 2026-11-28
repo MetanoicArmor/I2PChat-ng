@@ -1254,7 +1254,8 @@ class CallController(
     companion object {
         private const val TAG = "CallController"
         private const val REMOTE_DEST_MIN = 80
-        private const val AUDIO_FRAMES_PER_PACKET = 5
+        // 20 ms at 48 kHz is ~2 KB; more than one frame does not fit a datagram.
+        private const val AUDIO_FRAMES_PER_PACKET = 1
         private const val FRAGMENT_PACE_MS = 2L
         private const val MAX_VIDEO_BACKLOG = 3
         private const val MAX_AUDIO_BACKLOG = 12

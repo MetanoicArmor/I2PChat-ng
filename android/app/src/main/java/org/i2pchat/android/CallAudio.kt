@@ -6,9 +6,9 @@ import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Call audio is 16 kHz mono PCM16 in 20 ms frames, same as the desktop client. */
+/** Call audio is 48 kHz mono PCM16 in 20 ms frames, same as the desktop client. */
 object CallAudioFormat {
-    const val SAMPLE_RATE = 16_000
+    const val SAMPLE_RATE = 48_000
     const val FRAME_MS = 20
     const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000
 }
@@ -193,10 +193,11 @@ class OpusFrameEncoder(bitrateBps: Int) {
     }
 }
 
-/** Box-filter downsample of PCM16 from [rate] to 16 kHz (factor must be an integer). */
+/** Integer downsample of PCM16 from [rate] to the call rate. Same rate is returned as-is. */
 fun downsampleTo16k(pcm: ShortArray, rate: Int): ShortArray {
-    if (rate == CallAudioFormat.SAMPLE_RATE || rate <= 0) return pcm
-    val factor = (rate / CallAudioFormat.SAMPLE_RATE).coerceAtLeast(1)
+    val target = CallAudioFormat.SAMPLE_RATE
+    if (rate == target || rate <= 0 || rate < target || rate % target != 0) return pcm
+    val factor = rate / target
     if (factor == 1) return pcm
     val n = pcm.size / factor
     val out = ShortArray(n)

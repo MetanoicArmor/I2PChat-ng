@@ -13,7 +13,9 @@ from i2pchat.core.call_adapt import MAX_FRAME_BYTES, target_frame_bytes
 
 logger = logging.getLogger(__name__)
 
-SAMPLE_RATE = 16000
+# 48 kHz matches what the sound card already runs. 16 kHz forced Qt and
+# CoreAudio to resample, and that resample is the hollow ringing.
+SAMPLE_RATE = 48000
 CHANNELS = 1
 FRAME_MS = 20
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
@@ -204,7 +206,8 @@ class AudioCodec:
     # silence, and treat anything longer than one bundle as a pause.
     MAX_CONCEAL_FRAMES = 2
     MAX_GAP_FILL = 12
-    DEFAULT_LOSS_PERC = 10
+    # In-band FEC steals bits from the main signal and is what makes Opus sound watery.
+    DEFAULT_LOSS_PERC = 0
 
     def __init__(self, bitrate_bps: int = 32_000) -> None:
         self.bitrate_bps = max(12_000, min(64_000, int(bitrate_bps)))
@@ -227,6 +230,7 @@ class AudioCodec:
             except Exception:
                 # Some libopus/opuslib builds reject the property setter; encode still works.
                 logger.debug("opus bitrate ctl failed; using encoder default", exc_info=True)
+            self._enc_ctl("complexity", 10)
             self._enable_fec()
             self.opus = True
         except Exception:
@@ -256,7 +260,9 @@ class AudioCodec:
         return False
 
     def _enable_fec(self) -> None:
-        ok_fec = self._enc_ctl("inband_fec", 1)
+        # FEC only when we have actually measured loss. On a clean path it just thins the voice.
+        use_fec = 1 if self.loss_perc > 0 else 0
+        ok_fec = self._enc_ctl("inband_fec", use_fec)
         ok_loss = self._enc_ctl("packet_loss_perc", self.loss_perc)
         logger.info("opus FEC=%s loss_hint=%s%%", ok_fec, self.loss_perc if ok_loss else "n/a")
 
@@ -267,7 +273,7 @@ class AudioCodec:
             return
         self.loss_perc = pct
         if self._enc is not None and self.opus:
-            self._enc_ctl("packet_loss_perc", pct)
+            self._enable_fec()
 
     def encode(self, pcm16: bytes, *, allow_opus: bool = True) -> Tuple[bytes, bool]:
         """Opus when available *and* the peer can decode it, else raw PCM16."""
