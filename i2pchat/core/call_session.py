@@ -80,12 +80,12 @@ _VIDEO_PTYPES = (TYPE_VIDEO_KEY, TYPE_VIDEO_DELTA, TYPE_VIDEO_JPEG)
 INVITE_COOLDOWN_S = 5.0
 INVITE_WINDOW_S = 60.0
 INVITE_BURST = 6
-# Until the first authentic datagram arrives, the peer's media address is only a
-# claim made in the call signal, and a contact can name someone else's. Probe it
-# once a second while the path warms up, then rarely.
+# Until the first inbound datagram, video stays at one frame per second. i2pd
+# drops anything sent before the peer LeaseSet exists and does not retry it, so
+# a video flood in that window never arrives. Audio is not held: one Opus frame
+# is 20 ms, and sending one of them per second (or rarer) is what makes a call
+# sound broken for as long as the path is still coming up.
 PROBE_INTERVAL_S = 1.0
-PROBE_SLOW_AFTER_S = 30.0
-PROBE_SLOW_INTERVAL_S = 5.0
 # Clients before media encryption send no key and speak plaintext ``I2C2`` only.
 # True keeps calls with them working (``media_encrypted`` is then False in the
 # snapshot). Set False to refuse such calls once every peer is updated.
@@ -216,7 +216,6 @@ class CallSessionManager:
         self._from_mismatch_logged = False
         self._control_closed_logged = False
         self._probe_at = 0.0
-        self._path_started_at = 0.0
 
     def stats(self) -> dict[str, Any]:
         dg = self._dg
@@ -715,7 +714,7 @@ class CallSessionManager:
             return None
 
     def _hold_until_path(self) -> bool:
-        """True while outbound datagrams must stay at one frame per second.
+        """True while outbound video must stay at one frame per second.
 
         i2pd drops a datagram when the peer's LeaseSet is not in the netdb yet
         (``Datagram: No routing path``) and does not queue it. A video flood
@@ -724,14 +723,7 @@ class CallSessionManager:
         if self._rx_packets > 0:
             return False
         now = time.monotonic()
-        if not self._path_started_at:
-            self._path_started_at = now
-        interval = (
-            PROBE_INTERVAL_S
-            if now - self._path_started_at < PROBE_SLOW_AFTER_S
-            else PROBE_SLOW_INTERVAL_S
-        )
-        if now - self._probe_at < interval:
+        if now - self._probe_at < PROBE_INTERVAL_S:
             return True
         self._probe_at = now
         return False
@@ -740,7 +732,9 @@ class CallSessionManager:
         dg = self._dg
         if dg is None or self.state.phase != CallPhase.ACTIVE:
             return
-        if self._hold_until_path():
+        # Voice is a few small datagrams a second and is the path probe. Holding
+        # it back leaves the other side with one 20 ms snippet per probe.
+        if ptype not in (TYPE_OPUS, TYPE_PCM16) and self._hold_until_path():
             return
         target = self._remote_send_target()
         if not target:

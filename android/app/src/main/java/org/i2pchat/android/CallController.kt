@@ -110,7 +110,6 @@ class CallController(
     @Volatile private var gotRemoteKey = false
     @Volatile private var lastKeyReqMs = 0L
     @Volatile private var probeAtMs = 0L
-    @Volatile private var pathStartedAtMs = 0L
     // Per-call media keys. They never go into CallUiState.
     @Volatile private var localMediaKey: ByteArray? = null
     @Volatile private var remoteMediaKey: ByteArray? = null
@@ -654,19 +653,15 @@ class CallController(
      * Audio uses its own seq counter, flagged so the receiver can spot lost frames.
      */
     /**
-     * Until the first authentic inbound datagram, send at most one frame per second.
-     * i2pd drops anything sent before the peer LeaseSet exists and does not retry it.
-     *
-     * Until then the peer's media address is also only a claim made in the call
-     * signal, and a contact can name someone else's. So the probes slow down
-     * once the path had time to come up.
+     * Until the first inbound datagram, video stays at one frame per second.
+     * i2pd drops anything sent before the peer LeaseSet exists and does not retry it,
+     * so a video flood in that window never arrives. Audio is not held: one Opus
+     * frame is 20 ms, and keeping only one of them per second is unintelligible.
      */
     private fun holdUntilPath(): Boolean {
         if (rxPackets.get() > 0L) return false
         val now = System.currentTimeMillis()
-        if (pathStartedAtMs == 0L) pathStartedAtMs = now
-        val interval = if (now - pathStartedAtMs < PROBE_SLOW_AFTER_MS) PROBE_INTERVAL_MS else PROBE_SLOW_INTERVAL_MS
-        if (now - probeAtMs < interval) return true
+        if (now - probeAtMs < PROBE_INTERVAL_MS) return true
         probeAtMs = now
         return false
     }
@@ -680,8 +675,8 @@ class CallController(
             txDropped.incrementAndGet()
             return false
         }
-        if (holdUntilPath()) return false
         val isAudio = type == CallMediaFraming.TYPE_OPUS || type == CallMediaFraming.TYPE_PCM16
+        if (!isAudio && holdUntilPath()) return false
         val hash = CallSignals.callIdHash16(snap.callId)
         val cipher = mediaCipher
         val now = (System.currentTimeMillis() and 0x7fffffff).toInt()
@@ -969,7 +964,6 @@ class CallController(
         lastKeyReqMs = 0L
         lastDroppedSeen = reassembler.droppedFrames
         probeAtMs = 0L
-        pathStartedAtMs = 0L
         lastVideoBytes = 0L
         pliHits = 0
         playout.clear()
@@ -1194,8 +1188,6 @@ class CallController(
         private const val INVITE_WINDOW_MS = 60_000L
         private const val INVITE_BURST = 6
         private const val PROBE_INTERVAL_MS = 1_000L
-        private const val PROBE_SLOW_AFTER_MS = 30_000L
-        private const val PROBE_SLOW_INTERVAL_MS = 5_000L
 
         /**
          * Clients before media encryption send no key and speak plaintext `I2C2`

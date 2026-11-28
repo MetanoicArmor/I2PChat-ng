@@ -553,36 +553,38 @@ class LegacyPeerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProbeBackoffTests(unittest.IsolatedAsyncioTestCase):
-    async def test_probes_slow_down_when_the_peer_never_answers(self) -> None:
+    async def test_audio_is_not_held_while_video_stays_at_one_frame_per_second(self) -> None:
         alice, bob = await _connected()
+        alice.mgr.state.local_cam = True
+        for _ in range(10):
+            await alice.mgr.send_audio_frame(b"\x00" * 640, opus=False)
+        self.assertEqual(len(alice.dg.sent), 10)
         clock = [1000.0]
         with mock.patch.object(call_session_mod.time, "monotonic", lambda: clock[0]):
             sent_at: list[float] = []
-            # Offer a frame every 100 ms for two minutes; the peer stays silent.
-            for _ in range(1200):
+            for _ in range(17):
                 before = len(alice.dg.sent)
-                await alice.mgr.send_audio_frame(b"\x00" * 640, opus=False)
+                await alice.mgr.send_jpeg_frame(b"\xff" * 20)
                 if len(alice.dg.sent) > before:
                     sent_at.append(clock[0] - 1000.0)
-                clock[0] += 0.1
-        early = [t for t in sent_at if t < 30.0]
-        late = [t for t in sent_at if t >= 30.0]
-        self.assertTrue(28 <= len(early) <= 31, early)
-        self.assertTrue(17 <= len(late) <= 19, late)
-        gaps = [b - a for a, b in zip(late, late[1:])]
-        self.assertTrue(all(g >= 4.99 for g in gaps), gaps)
+                clock[0] += 0.5
+        # Eight seconds of silence from the peer: video keeps its 1/s probe and
+        # does not fall off to a rarer one. A rarer probe is what left the call
+        # stuck, because only an inbound packet lifts it.
+        self.assertEqual(sent_at, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
         await alice.mgr.hangup()
         await bob.mgr.hangup()
 
-    async def test_first_authentic_packet_lifts_the_hold(self) -> None:
+    async def test_first_authentic_packet_lifts_the_video_hold(self) -> None:
         alice, bob = await _connected()
+        alice.mgr.state.local_cam = True
         for _ in range(5):
-            await alice.mgr.send_audio_frame(b"\x00" * 640, opus=False)
+            await alice.mgr.send_jpeg_frame(b"\xff" * 20)
         self.assertEqual(len(alice.dg.sent), 1)
         await bob.mgr.send_audio_frame(b"\x01" * 640, opus=False)
         await alice.mgr._on_datagram(BOB_DEST, bob.dg.sent[0][1])
         for _ in range(5):
-            await alice.mgr.send_audio_frame(b"\x00" * 640, opus=False)
+            await alice.mgr.send_jpeg_frame(b"\xff" * 20)
         self.assertEqual(len(alice.dg.sent), 6)
         await alice.mgr.hangup()
         await bob.mgr.hangup()

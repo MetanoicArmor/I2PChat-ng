@@ -281,14 +281,16 @@ class CallMediaPathTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(8):
             await mgr.send_audio_frame(b"\x00" * 640, opus=False)
             await mgr.send_jpeg_frame(b"\xff" * 20)
-        self.assertEqual(len(dg.sent), 1)
+        # Voice is sent in full. Video waits for the path: one frame, then another
+        # only after the probe interval.
+        self.assertEqual(len(dg.sent), 9)
         mgr._probe_at = 0.0
-        await mgr.send_audio_frame(b"\x00" * 640, opus=False)
-        self.assertEqual(len(dg.sent), 2)
+        await mgr.send_jpeg_frame(b"\xff" * 20)
+        self.assertEqual(len(dg.sent), 10)
         mgr._rx_packets = 1
-        await mgr.send_audio_frame(b"\x00" * 640, opus=False)
-        await mgr.send_audio_frame(b"\x00" * 640, opus=False)
-        self.assertEqual(len(dg.sent), 4)
+        await mgr.send_jpeg_frame(b"\xff" * 20)
+        await mgr.send_jpeg_frame(b"\xff" * 20)
+        self.assertEqual(len(dg.sent), 12)
         await mgr.hangup()
 
     async def test_foreign_call_hash_is_dropped(self) -> None:
