@@ -32,7 +32,10 @@ def window(qapp: QApplication, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(main_qt, "save_verbose_log_enabled", lambda _on: None)
     w = main_qt.ChatWindow(profile="default", theme_id=main_qt.THEME_DEFAULT)
     yield w
-    w._status_refresh_timer.stop()
+    w.release_application_hooks()
+    w.hide()
+    w.deleteLater()
+    qapp.processEvents()
 
 
 def _chat_texts(w) -> list[str]:

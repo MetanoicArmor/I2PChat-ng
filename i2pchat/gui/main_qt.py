@@ -15174,6 +15174,43 @@ class ChatWindow(QtWidgets.QMainWindow):
         # Identity/sidebar refresh can land after the tunnels-ready status tick.
         QtCore.QTimer.singleShot(0, self._refresh_connection_buttons)
 
+    def release_application_hooks(self) -> None:
+        """Detach from QApplication so abandoned windows do not crash later theme/paint.
+
+        Tests create many ChatWindow instances without closeEvent; leaving the
+        app event filter and applicationStateChanged slot connected makes the
+        next setStyleSheet / viewport.update segfault (CI exit 139).
+        """
+        _app = QtWidgets.QApplication.instance()
+        if _app is not None:
+            try:
+                _app.removeEventFilter(self)
+            except RuntimeError:
+                pass
+            try:
+                _app.applicationStateChanged.disconnect(
+                    self._on_app_state_changed_clear_unread
+                )
+            except (TypeError, RuntimeError):
+                pass
+        for timer_name in (
+            "_status_refresh_timer",
+            "_history_flush_timer",
+            "_compose_drafts_save_timer",
+        ):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except RuntimeError:
+                    pass
+        tray = getattr(self, "tray_icon", None)
+        if tray is not None:
+            try:
+                tray.hide()
+            except RuntimeError:
+                pass
+
     def _on_app_state_changed_clear_unread(
         self, state: QtCore.Qt.ApplicationState
     ) -> None:
@@ -15385,11 +15422,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         # Не закрываем окно в Qt до конца async shutdown — иначе цикл событий
         # может завершиться до await core/router (Windows/qasync).
         event.ignore()
-        _app = QtWidgets.QApplication.instance()
-        if _app is not None:
-            _app.removeEventFilter(self)
-        self._history_flush_timer.stop()
-        self._compose_drafts_save_timer.stop()
+        self.release_application_hooks()
         self._flush_compose_drafts_to_disk()
         self._save_history_if_needed()
 
