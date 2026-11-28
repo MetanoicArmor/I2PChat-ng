@@ -43,6 +43,42 @@ TYPE_PARITY = 7
 FLAG_PCM_FALLBACK = 0x02
 # ``seq`` of audio packets is a dedicated per-stream counter, so gaps mean loss.
 FLAG_AUDIO_SEQ = 0x04
+# Payload is several Opus frames: uint16be length + bytes, repeated.
+# One I2P datagram per 20 ms frame fills the tunnel queue and the call stalls.
+FLAG_AUDIO_BUNDLE = 0x08
+AUDIO_BUNDLE_FRAMES = 10  # 200 ms at 20 ms frames
+_OPUS_FRAME_MAX = 1275
+_FRAME_LEN = struct.Struct(">H")
+
+
+def pack_audio_frames(frames: list[bytes]) -> bytes:
+    """Pack Opus frames into one datagram payload. See ``FLAG_AUDIO_BUNDLE``."""
+    if not frames:
+        raise ValueError("empty audio bundle")
+    out = bytearray()
+    for frame in frames:
+        if not frame or len(frame) > _OPUS_FRAME_MAX:
+            raise ValueError("bad audio frame")
+        out += _FRAME_LEN.pack(len(frame))
+        out += frame
+    return bytes(out)
+
+
+def unpack_audio_frames(payload: bytes) -> Optional[list[bytes]]:
+    """Inverse of ``pack_audio_frames``. None when the payload is not a bundle."""
+    frames: list[bytes] = []
+    offset = 0
+    size = len(payload)
+    while offset < size:
+        if size - offset < _FRAME_LEN.size:
+            return None
+        (n,) = _FRAME_LEN.unpack_from(payload, offset)
+        offset += _FRAME_LEN.size
+        if n == 0 or n > _OPUS_FRAME_MAX or size - offset < n:
+            return None
+        frames.append(payload[offset : offset + n])
+        offset += n
+    return frames or None
 
 
 def completed_ptype(pkt: "MediaPacket") -> int:

@@ -110,6 +110,8 @@ class CallController(
     @Volatile private var gotRemoteKey = false
     @Volatile private var lastKeyReqMs = 0L
     @Volatile private var probeAtMs = 0L
+    @Volatile private var videoSentAtMs = 0L
+    private val opusBundle = ArrayList<ByteArray>()
     // Per-call media keys. They never go into CallUiState.
     @Volatile private var localMediaKey: ByteArray? = null
     @Volatile private var remoteMediaKey: ByteArray? = null
@@ -653,20 +655,33 @@ class CallController(
      * Audio uses its own seq counter, flagged so the receiver can spot lost frames.
      */
     /**
-     * Until the first inbound datagram, video stays at one frame per second.
-     * i2pd drops anything sent before the peer LeaseSet exists and does not retry it,
-     * so a video flood in that window never arrives. Audio is not held: one Opus
-     * frame is 20 ms, and keeping only one of them per second is unintelligible.
+     * Video stays at one frame per second until inbound media is actually flowing.
+     * i2pd drops anything sent before the peer LeaseSet exists and does not retry it.
+     * Opening the gate on the first packet and then sending a camera stream is what
+     * queued seconds of audio and left the return path empty.
      */
     private fun holdUntilPath(): Boolean {
-        if (rxPackets.get() > 0L) return false
+        if (rxPackets.get() >= VIDEO_FLOW_RX) return false
         val now = System.currentTimeMillis()
         if (now - probeAtMs < PROBE_INTERVAL_MS) return true
         probeAtMs = now
         return false
     }
 
-    private fun sendFramed(type: Int, payload: ByteArray, paced: Boolean = false): Boolean {
+    /** True when this video frame would exceed [VIDEO_MAX_FPS]. */
+    private fun videoTooSoon(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - videoSentAtMs < VIDEO_MIN_INTERVAL_MS) return true
+        videoSentAtMs = now
+        return false
+    }
+
+    private fun sendFramed(
+        type: Int,
+        payload: ByteArray,
+        paced: Boolean = false,
+        bundled: Boolean = false,
+    ): Boolean {
         val snap = _state.value
         if (snap.phase != CallPhase.Active) return false
         val target = remoteSendTarget()
@@ -676,12 +691,19 @@ class CallController(
             return false
         }
         val isAudio = type == CallMediaFraming.TYPE_OPUS || type == CallMediaFraming.TYPE_PCM16
-        if (!isAudio && holdUntilPath()) return false
+        val isVideo = type == CallMediaFraming.TYPE_VIDEO_KEY ||
+            type == CallMediaFraming.TYPE_VIDEO_DELTA ||
+            type == CallMediaFraming.TYPE_VIDEO_JPEG
+        if (!isAudio) {
+            if (rxPackets.get() < VIDEO_FLOW_RX && holdUntilPath()) return false
+            if (isVideo && videoTooSoon()) return false
+        }
         val hash = CallSignals.callIdHash16(snap.callId)
         val cipher = mediaCipher
         val now = (System.currentTimeMillis() and 0x7fffffff).toInt()
         val frameSeq = if (isAudio) audioSeq.incrementAndGet() else seq.incrementAndGet()
-        val flags = if (isAudio) CallMediaFraming.FLAG_AUDIO_SEQ else 0
+        var flags = if (isAudio) CallMediaFraming.FLAG_AUDIO_SEQ else 0
+        if (bundled) flags = flags or CallMediaFraming.FLAG_AUDIO_BUNDLE
         val chunks = CallMediaFraming.fragment(payload)
         val packets = ArrayList<CallMediaFraming.Packet>(chunks.size + 1)
         for ((idx, chunk) in chunks.withIndex()) {
@@ -692,9 +714,6 @@ class CallController(
                 ),
             )
         }
-        val isVideo = type == CallMediaFraming.TYPE_VIDEO_KEY ||
-            type == CallMediaFraming.TYPE_VIDEO_DELTA ||
-            type == CallMediaFraming.TYPE_VIDEO_JPEG
         if (isVideo && chunks.size >= 2) {
             packets.add(
                 CallMediaFraming.Packet(
@@ -795,15 +814,23 @@ class CallController(
             return
         }
         val dec = opusDec ?: return
+        val bundled = (pkt.flags and CallMediaFraming.FLAG_AUDIO_BUNDLE) != 0
+        val frames = if (bundled) CallMediaFraming.unpackAudioFrames(body) ?: return else listOf(body)
         val tracked = (pkt.flags and CallMediaFraming.FLAG_AUDIO_SEQ) != 0
         val missing = seqTracker.onPacket(pkt.seq, tracked)
         if (missing < 0) return // late or duplicate
-        if (missing > 0) {
-            // MediaCodec offers no PLC/FEC access: fade out a repeat of the last frame instead.
-            for (f in concealFrames(lastRxFrame, missing)) playout.push(f)
+        val conceal = if (bundled && missing > 0) {
+            minOf(AudioSeqTracker.MAX_CONCEAL, missing * frames.size)
+        } else {
+            missing
         }
-        val pcm = dec.decode(body)
-        if (pcm.isNotEmpty()) {
+        if (conceal > 0) {
+            // MediaCodec offers no PLC/FEC access: fade out a repeat of the last frame instead.
+            for (f in concealFrames(lastRxFrame, conceal)) playout.push(f)
+        }
+        for (frame in frames) {
+            val pcm = dec.decode(frame)
+            if (pcm.isEmpty()) continue
             lastRxFrame = if (pcm.size > CallAudioFormat.FRAME_SAMPLES) {
                 pcm.copyOfRange(pcm.size - CallAudioFormat.FRAME_SAMPLES, pcm.size)
             } else {
@@ -964,6 +991,8 @@ class CallController(
         lastKeyReqMs = 0L
         lastDroppedSeen = reassembler.droppedFrames
         probeAtMs = 0L
+        videoSentAtMs = 0L
+        opusBundle.clear()
         lastVideoBytes = 0L
         pliHits = 0
         playout.clear()
@@ -1085,6 +1114,7 @@ class CallController(
                     if (!snap.mic || remoteSendTarget().isEmpty()) {
                         accN = 0
                         pcmPack.reset()
+                        opusBundle.clear()
                         continue
                     }
                     if (accN + n > acc.size) acc = acc.copyOf(acc.size * 2)
@@ -1095,9 +1125,17 @@ class CallController(
                         System.arraycopy(acc, frame, acc, 0, accN - frame)
                         accN -= frame
                         if (enc != null) {
-                            for (pkt in enc.encode(chunk)) sendFramed(CallMediaFraming.TYPE_OPUS, pkt)
+                            // Ten frames per datagram: 5 messages a second instead of 50.
+                            for (pkt in enc.encode(chunk)) {
+                                opusBundle.add(pkt)
+                                if (opusBundle.size >= CallMediaFraming.AUDIO_BUNDLE_FRAMES) {
+                                    val packed = CallMediaFraming.packAudioFrames(opusBundle.toList())
+                                    opusBundle.clear()
+                                    sendFramed(CallMediaFraming.TYPE_OPUS, packed, bundled = true)
+                                }
+                            }
                         } else {
-                            // PCM fallback: 3 x 20 ms per datagram, less per-datagram I2P overhead.
+                            // PCM fallback: 100 ms per datagram, less per-datagram I2P overhead.
                             pcmPack.write(shortsToPcm16(chunk))
                             if (pcmPack.size() >= frame * 2 * AUDIO_FRAMES_PER_PACKET) {
                                 val bytes = pcmPack.toByteArray()
@@ -1180,7 +1218,7 @@ class CallController(
     companion object {
         private const val TAG = "CallController"
         private const val REMOTE_DEST_MIN = 80
-        private const val AUDIO_FRAMES_PER_PACKET = 3
+        private const val AUDIO_FRAMES_PER_PACKET = 5
         private const val FRAGMENT_PACE_MS = 2L
         private const val MAX_VIDEO_BACKLOG = 3
         private const val MAX_AUDIO_BACKLOG = 12
@@ -1188,6 +1226,9 @@ class CallController(
         private const val INVITE_WINDOW_MS = 60_000L
         private const val INVITE_BURST = 6
         private const val PROBE_INTERVAL_MS = 1_000L
+        private const val VIDEO_FLOW_RX = 20L
+        private const val VIDEO_MAX_FPS = 3
+        private const val VIDEO_MIN_INTERVAL_MS = 1000L / VIDEO_MAX_FPS
 
         /**
          * Clients before media encryption send no key and speak plaintext `I2C2`

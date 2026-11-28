@@ -46,6 +46,43 @@ object CallMediaFraming {
 
     /** `seq` of audio packets is a dedicated per-stream counter, so gaps mean loss. */
     const val FLAG_AUDIO_SEQ = 0x04
+
+    /** Payload is several Opus frames: uint16be length + bytes, repeated. */
+    const val FLAG_AUDIO_BUNDLE = 0x08
+
+    /** 200 ms of Opus per datagram. One datagram per 20 ms frame stalls an I2P tunnel. */
+    const val AUDIO_BUNDLE_FRAMES = 10
+    private const val OPUS_FRAME_MAX = 1275
+
+    fun packAudioFrames(frames: List<ByteArray>): ByteArray {
+        require(frames.isNotEmpty())
+        var size = 0
+        for (frame in frames) {
+            require(frame.isNotEmpty() && frame.size <= OPUS_FRAME_MAX)
+            size += 2 + frame.size
+        }
+        val out = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN)
+        for (frame in frames) {
+            out.putShort(frame.size.toShort())
+            out.put(frame)
+        }
+        return out.array()
+    }
+
+    /** Null when [payload] is not a bundle written by [packAudioFrames]. */
+    fun unpackAudioFrames(payload: ByteArray): List<ByteArray>? {
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val frames = ArrayList<ByteArray>()
+        while (buf.hasRemaining()) {
+            if (buf.remaining() < 2) return null
+            val n = buf.short.toInt() and 0xffff
+            if (n == 0 || n > OPUS_FRAME_MAX || buf.remaining() < n) return null
+            val frame = ByteArray(n)
+            buf.get(frame)
+            frames.add(frame)
+        }
+        return frames.ifEmpty { null }
+    }
     const val PARITY_HEADER_SIZE = 6
     const val MAX_PACKET_PAYLOAD = MAX_PAYLOAD + PARITY_HEADER_SIZE
     /** Largest frame we reassemble. VP8 may use 8 fragments; anything bigger is dropped. */

@@ -236,31 +236,51 @@ class AudioCodec:
     def decode_stream(
         self, payload: bytes, *, opus: bool, seq: int = 0, seq_tracked: bool = False
     ) -> list[bytes]:
-        """Decode one received audio packet into PCM frames, concealing losses.
+        """Decode one received audio packet into PCM frames, concealing losses."""
+        return self.decode_frames(
+            [payload], opus=opus, seq=seq, seq_tracked=seq_tracked, gap_frames=1
+        )
 
-        Returns the frames to play in order. When ``seq_tracked`` (peer numbers
-        audio packets itself) a gap is filled by Opus PLC and the last missing
-        frame is recovered from this packet's in-band FEC; late/duplicate
-        packets are dropped because the decoder state cannot go backwards.
+    def decode_frames(
+        self,
+        frames: list[bytes],
+        *,
+        opus: bool,
+        seq: int = 0,
+        seq_tracked: bool = False,
+        gap_frames: int = 1,
+    ) -> list[bytes]:
+        """Decode one datagram that may carry several Opus frames.
+
+        When ``seq_tracked`` a gap is filled by Opus PLC (at most
+        ``MAX_CONCEAL_FRAMES``) and late or duplicate packets are dropped,
+        because the decoder state cannot go backwards. ``gap_frames`` is how
+        many 20 ms frames one missing sequence number stands for.
         """
+        if not frames:
+            return []
         if not (seq_tracked and opus and self.opus and self._dec is not None):
-            pcm = self.decode(payload, opus=opus)
-            return [pcm] if pcm else []
-        out: list[bytes] = []
+            out: list[bytes] = []
+            for frame in frames:
+                pcm = self.decode(frame, opus=opus)
+                if pcm:
+                    out.append(pcm)
+            return out
+        out = []
         last = self._last_rx_seq
         if last is not None:
             gap = (seq - last) & 0xFFFFFFFF
             if gap == 0 or gap >= 0x80000000:
                 self.late_dropped += 1
                 return []
-            missing = gap - 1
+            missing = (gap - 1) * max(1, gap_frames)
             if 1 <= missing <= self.MAX_CONCEAL_FRAMES:
                 for _ in range(missing - 1):
                     pcm = self._decode_extra(b"", fec=False)
                     if pcm:
                         out.append(pcm)
                         self.concealed += 1
-                pcm = self._decode_extra(payload, fec=True)
+                pcm = self._decode_extra(frames[0], fec=True)
                 if pcm:
                     out.append(pcm)
                     self.fec_recovered += 1
@@ -270,9 +290,10 @@ class AudioCodec:
                         out.append(pcm)
                         self.concealed += 1
         self._last_rx_seq = seq
-        pcm = self.decode(payload, opus=True)
-        if pcm:
-            out.append(pcm)
+        for frame in frames:
+            pcm = self.decode(frame, opus=True)
+            if pcm:
+                out.append(pcm)
         return out
 
 

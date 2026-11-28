@@ -285,10 +285,13 @@ class CallMediaPathTests(unittest.IsolatedAsyncioTestCase):
         # only after the probe interval.
         self.assertEqual(len(dg.sent), 9)
         mgr._probe_at = 0.0
+        mgr._video_sent_at = 0.0
         await mgr.send_jpeg_frame(b"\xff" * 20)
         self.assertEqual(len(dg.sent), 10)
-        mgr._rx_packets = 1
+        mgr._rx_packets = call_session_mod.VIDEO_FLOW_RX
+        mgr._video_sent_at = 0.0
         await mgr.send_jpeg_frame(b"\xff" * 20)
+        mgr._video_sent_at = 0.0
         await mgr.send_jpeg_frame(b"\xff" * 20)
         self.assertEqual(len(dg.sent), 12)
         await mgr.hangup()

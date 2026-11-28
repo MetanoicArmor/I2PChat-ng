@@ -583,9 +583,15 @@ class ProbeBackoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(alice.dg.sent), 1)
         await bob.mgr.send_audio_frame(b"\x01" * 640, opus=False)
         await alice.mgr._on_datagram(BOB_DEST, bob.dg.sent[0][1])
+        # One inbound packet does not open the video gate: a full-rate camera
+        # stream on top of that is what filled the tunnel.
         for _ in range(5):
             await alice.mgr.send_jpeg_frame(b"\xff" * 20)
-        self.assertEqual(len(alice.dg.sent), 6)
+        self.assertEqual(len(alice.dg.sent), 1)
+        alice.mgr._rx_packets = call_session_mod.VIDEO_FLOW_RX
+        alice.mgr._video_sent_at = 0.0
+        await alice.mgr.send_jpeg_frame(b"\xff" * 20)
+        self.assertEqual(len(alice.dg.sent), 2)
         await alice.mgr.hangup()
         await bob.mgr.hangup()
 

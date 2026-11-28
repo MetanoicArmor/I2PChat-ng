@@ -36,6 +36,7 @@ from i2pchat.core.call_signals import (
     valid_datagram_token,
 )
 from i2pchat.core.media_framing import (
+    FLAG_AUDIO_BUNDLE,
     FLAG_AUDIO_SEQ,
     TYPE_KEYFRAME_REQ,
     TYPE_OPUS,
@@ -86,6 +87,12 @@ INVITE_BURST = 6
 # is 20 ms, and sending one of them per second (or rarer) is what makes a call
 # sound broken for as long as the path is still coming up.
 PROBE_INTERVAL_S = 1.0
+# A few inbound packets are not a path that can absorb full-rate video.
+# Until this many have arrived, video stays at one frame per second. After that
+# it is still capped: 15 frames/s of datagrams is what filled the tunnel and
+# left the call with thousands sent and almost nothing received.
+VIDEO_FLOW_RX = 20
+VIDEO_MAX_FPS = 3
 # Clients before media encryption send no key and speak plaintext ``I2C2`` only.
 # True keeps calls with them working (``media_encrypted`` is then False in the
 # snapshot). Set False to refuse such calls once every peer is updated.
@@ -195,6 +202,7 @@ class CallSessionManager:
         self._resolve_failures = 0
         self._next_resolve_at = 0.0
         self._probe_at = 0.0
+        self._video_sent_at = 0.0
         self._reset_stats()
         self._setup_task: Optional[asyncio.Task[Optional[DatagramSession]]] = None
         self._dg_close_task: Optional[asyncio.Task[None]] = None
@@ -216,6 +224,7 @@ class CallSessionManager:
         self._from_mismatch_logged = False
         self._control_closed_logged = False
         self._probe_at = 0.0
+        self._video_sent_at = 0.0
 
     def stats(self) -> dict[str, Any]:
         dg = self._dg
@@ -596,11 +605,18 @@ class CallSessionManager:
                 return True
         return True
 
-    async def send_audio_frame(self, pcm_or_opus: bytes, *, opus: bool, ts_ms: Optional[int] = None) -> None:
+    async def send_audio_frame(
+        self,
+        pcm_or_opus: bytes,
+        *,
+        opus: bool,
+        ts_ms: Optional[int] = None,
+        bundled: bool = False,
+    ) -> None:
         if not self.state.local_mic:
             return
         ptype = TYPE_OPUS if opus else TYPE_PCM16
-        await self._send_media(ptype, pcm_or_opus, ts_ms=ts_ms)
+        await self._send_media(ptype, pcm_or_opus, ts_ms=ts_ms, bundled=bundled)
 
     async def send_jpeg_frame(self, jpeg: bytes, *, ts_ms: Optional[int] = None) -> None:
         if not (self.state.local_cam or self.state.local_screen):
@@ -720,7 +736,7 @@ class CallSessionManager:
         (``Datagram: No routing path``) and does not queue it. A video flood
         during that window never arrives, and the sender still counts it as TX.
         """
-        if self._rx_packets > 0:
+        if self._rx_packets >= VIDEO_FLOW_RX:
             return False
         now = time.monotonic()
         if now - self._probe_at < PROBE_INTERVAL_S:
@@ -728,14 +744,34 @@ class CallSessionManager:
         self._probe_at = now
         return False
 
-    async def _send_media(self, ptype: int, payload: bytes, *, ts_ms: Optional[int]) -> None:
+    def _video_too_soon(self) -> bool:
+        """True when this video frame would exceed ``VIDEO_MAX_FPS``."""
+        now = time.monotonic()
+        if now - self._video_sent_at < (1.0 / VIDEO_MAX_FPS):
+            return True
+        self._video_sent_at = now
+        return False
+
+    async def _send_media(
+        self,
+        ptype: int,
+        payload: bytes,
+        *,
+        ts_ms: Optional[int],
+        bundled: bool = False,
+    ) -> None:
         dg = self._dg
         if dg is None or self.state.phase != CallPhase.ACTIVE:
             return
-        # Voice is a few small datagrams a second and is the path probe. Holding
-        # it back leaves the other side with one 20 ms snippet per probe.
-        if ptype not in (TYPE_OPUS, TYPE_PCM16) and self._hold_until_path():
-            return
+        # Voice is sent as bundles (see FLAG_AUDIO_BUNDLE) and is not held.
+        # Video stays slow until inbound media is actually flowing, then at
+        # VIDEO_MAX_FPS: opening the gate on the first packet and sending a
+        # camera stream is what queued seconds of audio and starved the return path.
+        if ptype not in (TYPE_OPUS, TYPE_PCM16):
+            if self._rx_packets < VIDEO_FLOW_RX and self._hold_until_path():
+                return
+            if ptype in _VIDEO_PTYPES and self._video_too_soon():
+                return
         target = self._remote_send_target()
         if not target:
             self._tx_dropped += 1
@@ -756,7 +792,7 @@ class CallSessionManager:
             # Dedicated counter: the receiver reads gaps as lost audio frames.
             self._audio_seq = (self._audio_seq + 1) & 0xFFFFFFFF
             frame_seq = self._audio_seq
-            flags = FLAG_AUDIO_SEQ
+            flags = FLAG_AUDIO_SEQ | (FLAG_AUDIO_BUNDLE if bundled else 0)
         else:
             self._seq = (self._seq + 1) & 0xFFFFFFFF
             frame_seq = self._seq

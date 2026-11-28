@@ -28,8 +28,12 @@ from i2pchat.core.call_prefs import (
     save_call_prefs,
 )
 from i2pchat.core.media_framing import (
+    AUDIO_BUNDLE_FRAMES,
+    FLAG_AUDIO_BUNDLE,
     FLAG_AUDIO_SEQ,
     TYPE_KEYFRAME_REQ,
+    pack_audio_frames,
+    unpack_audio_frames,
     TYPE_OPUS,
     TYPE_PCM16,
     TYPE_VIDEO_DELTA,
@@ -66,7 +70,7 @@ def _qt_multimedia():
 
     return QtMultimedia
 
-PCM_FRAMES_PER_PACKET = 3  # 3 x 20 ms PCM per DATAGRAM
+PCM_FRAMES_PER_PACKET = 5  # 5 x 20 ms = 100 ms of PCM per datagram
 PLAY_PREBUFFER_MS = 120
 PLAY_MAX_BUFFER_MS = 500
 # Adaptive jitter buffer: grows after underruns, relaxes after a calm stretch.
@@ -803,6 +807,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._audio_timer.timeout.connect(self._poll_audio)
         self._pcm_buf = bytearray()
         self._pcm_out_acc = bytearray()
+        self._opus_out: list[bytes] = []
         self._play_buf = bytearray()
         self._play_started = False
         self._prebuf_ms = PLAY_PREBUFFER_MS
@@ -1630,6 +1635,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         self._media_epoch += 1
         self._camera_pending = False
         self._audio_timer.stop()
+        self._opus_out.clear()
         self._stats_timer.stop()
         self._stop_camera()
         self._stop_screen()
@@ -1667,6 +1673,7 @@ class CallOverlayWidget(QtWidgets.QWidget):
         if not snap.get("mic"):
             self._pcm_buf.clear()
             self._pcm_out_acc.clear()
+            self._opus_out.clear()
             return
         if data:
             self._pcm_buf.extend(data)
@@ -1678,7 +1685,15 @@ class CallOverlayWidget(QtWidgets.QWidget):
                 chunk, allow_opus=bool(snap.get("uses_opus", True))
             )
             if is_opus:
-                self._spawn(self._manager.send_audio_frame(encoded, opus=True))
+                # Ten frames per datagram: 5 messages a second instead of 50.
+                # Fifty separate I2P datagrams a second sit in the i2pd queue,
+                # so voice arrives late and in pieces and the return path dies.
+                self._opus_out.append(encoded)
+                if len(self._opus_out) >= AUDIO_BUNDLE_FRAMES:
+                    frames = self._opus_out
+                    self._opus_out = []
+                    packed = pack_audio_frames(frames)
+                    self._spawn(self._manager.send_audio_frame(packed, opus=True, bundled=True))
                 continue
             # PCM fallback: pack several 20 ms frames per datagram (less I2P overhead).
             self._pcm_out_acc.extend(encoded)
@@ -1897,13 +1912,19 @@ class CallOverlayWidget(QtWidgets.QWidget):
         if ptype in (TYPE_OPUS, TYPE_PCM16):
             if not snap.get("spk") or self._audio_out_io is None:
                 return
-            frames = self._codec.decode_stream(
-                data,
+            flags = int(payload.get("flags") or 0)
+            bundled = bool(flags & FLAG_AUDIO_BUNDLE)
+            opus_frames = unpack_audio_frames(data) if bundled else [data]
+            if not opus_frames:
+                return
+            decoded = self._codec.decode_frames(
+                opus_frames,
                 opus=(ptype == TYPE_OPUS),
                 seq=int(payload.get("seq") or 0),
-                seq_tracked=bool(int(payload.get("flags") or 0) & FLAG_AUDIO_SEQ),
+                seq_tracked=bool(flags & FLAG_AUDIO_SEQ),
+                gap_frames=len(opus_frames) if bundled else 1,
             )
-            for pcm in frames:
+            for pcm in decoded:
                 self._enqueue_playback(pcm)
         elif ptype == TYPE_VIDEO_JPEG:
             img = qimage_from_jpeg(data)
