@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,6 +85,10 @@ class CallController(
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     private var datagram: SamDatagramSession? = null
+    private val datagramMutex = Mutex()
+    private var warmupJob: Job? = null
+    /** Bumped when the router or the app drops the media destination. */
+    private val mediaEpoch = AtomicInteger(0)
     @Volatile private var remoteDestB64: String = ""
     private val reassembler = CallMediaFraming.Reassembler()
     private var resolveJob: Job? = null
@@ -186,6 +191,32 @@ class CallController(
     }
 
     private data class Quadruple(val first: Int, val second: Int, val third: Int, val fourth: Int)
+
+    /** Build the media destination before a call, so video does not wait on new tunnels. */
+    fun startWarmup() {
+        val existing = datagram
+        if (existing != null && !existing.isClosed()) return
+        if (warmupJob?.isActive == true) return
+        warmupJob = scope.launch(Dispatchers.IO) {
+            runCatching { ensureDatagram() }
+                .onSuccess { Log.i(TAG, "call media datagram session is ready") }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.i(TAG, "call media warmup failed", err)
+                }
+        }
+    }
+
+    /** Drop the media destination. App shutdown or a router restart — not hangup. */
+    fun close() {
+        mediaEpoch.incrementAndGet()
+        warmupJob?.cancel()
+        warmupJob = null
+        setupJob?.cancel()
+        val dg = datagram
+        datagram = null
+        runCatching { dg?.close() }
+    }
 
     fun startOutgoing(peer: String, video: Boolean) {
         scope.launch(Dispatchers.IO) {
@@ -474,6 +505,23 @@ class CallController(
     fun usesVp8(): Boolean =
         CallSignals.codecsInclude(_state.value.codecs, "vp8") && Vp8FrameEncoder.isSupported()
 
+    private suspend fun ensureDatagram(): SamDatagramSession {
+        val epoch = mediaEpoch.get()
+        return datagramMutex.withLock {
+            if (mediaEpoch.get() != epoch) throw CancellationException("call media closed")
+            val existing = datagram
+            if (existing != null && !existing.isClosed()) return@withLock existing
+            existing?.let { runCatching { it.close() } }
+            val dg = openDatagram()
+            if (mediaEpoch.get() != epoch) {
+                dg.close()
+                throw CancellationException("call media closed")
+            }
+            datagram = dg
+            dg
+        }
+    }
+
     private suspend fun outgoingSetup(
         gen: Int,
         peer: String,
@@ -481,17 +529,13 @@ class CallController(
         video: Boolean,
         mediaKey: ByteArray?,
     ) {
-        var dg: SamDatagramSession? = null
         try {
-            dg = openDatagram()
-            if (generation != gen) {
-                dg.close()
-                return
-            }
-            datagram = dg
+            val dg = ensureDatagram()
+            // Hangup keeps the destination. It must not invite for a call that already ended.
+            if (generation != gen || _state.value.phase != CallPhase.Outgoing) return
             val maxBr = (_state.value.audioBitrateKbps + _state.value.videoBitrateKbps) * 1000
             // Full public destination: no NAMING LOOKUP needed on the peer (fresh LeaseSet is often unpublished).
-                val token = dg.localDestinationB64.ifBlank { dg.localB32Hint }
+            val token = dg.localDestinationB64.ifBlank { dg.localB32Hint }
             val ok = sendSignal(
                 peer,
                 CallSignals.buildInvite(
@@ -502,8 +546,9 @@ class CallController(
             if (!ok) {
                 if (generation == gen) teardown("signal failed")
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
-            dg?.close()
             if (generation == gen && _state.value.phase == CallPhase.Outgoing) {
                 Log.w(TAG, "outgoing setup failed", t)
                 teardown(t.message.orEmpty().ifBlank { "setup failed" })
@@ -512,35 +557,27 @@ class CallController(
     }
 
     private suspend fun prefetchDatagram(gen: Int) {
-        var dg: SamDatagramSession? = null
         try {
-            dg = openDatagram()
-            if (generation != gen || _state.value.phase != CallPhase.Incoming) {
-                dg.close()
-                return
-            }
-            datagram = dg
+            ensureDatagram()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
-            dg?.close()
             Log.w(TAG, "incoming prefetch failed", t)
         }
     }
 
     private suspend fun awaitDatagramReady(gen: Int): SamDatagramSession? {
-        datagram?.let { return it }
+        datagram?.takeIf { !it.isClosed() }?.let { return it }
         val job = setupJob
         if (job != null) {
-            withTimeout(30_000L) { job.join() }
+            // Same window as the SAM SESSION CREATE wait. A short timeout
+            // gives up while i2pd is still building the call tunnels.
+            withTimeout(SETUP_TIMEOUT_MS) { job.join() }
         }
         if (generation != gen) return null
-        datagram?.let { return it }
-        // Prefetch missed — open now.
-        val dg = openDatagram()
-        if (generation != gen) {
-            dg.close()
-            return null
-        }
-        datagram = dg
+        datagram?.takeIf { !it.isClosed() }?.let { return it }
+        val dg = ensureDatagram()
+        if (generation != gen) return null
         return dg
     }
 
@@ -1196,8 +1233,8 @@ class CallController(
 
     private fun teardown(reason: String) {
         stopMedia()
-        val dg = datagram
-        datagram = null
+        // Keep the datagram session. Closing it drops the LeaseSet and the next
+        // call waits again while i2pd builds a new destination.
         remoteDestB64 = ""
         clearMediaKeys()
         resolveJob?.cancel()
@@ -1211,7 +1248,6 @@ class CallController(
             videoMaxEdge = _state.value.videoMaxEdge,
             preset = _state.value.preset,
         )
-        scope.launch(Dispatchers.IO) { runCatching { dg?.close() } }
         Log.i(TAG, "call ended: $reason")
     }
 
@@ -1225,6 +1261,7 @@ class CallController(
         private const val INVITE_COOLDOWN_MS = 5_000L
         private const val INVITE_WINDOW_MS = 60_000L
         private const val INVITE_BURST = 6
+        private const val SETUP_TIMEOUT_MS = 180_000L
         private const val PROBE_INTERVAL_MS = 1_000L
         private const val VIDEO_FLOW_RX = 20L
         private const val VIDEO_MAX_FPS = 3

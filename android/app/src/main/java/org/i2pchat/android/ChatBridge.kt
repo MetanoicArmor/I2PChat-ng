@@ -800,6 +800,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             if (!router.usingBundled) {
                 return@launch
             }
+            callController.close()
             runCatching { NativeEngine.nativeStop() }
             I2pdForegroundService.restartBundled(getApplication(), appRoot)
             pollJob?.cancel()
@@ -838,6 +839,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             val result = runCatching {
                 // Validate before touching the running router.
                 NetDbImport.validate(bytes)
+                callController.close()
                 runCatching { NativeEngine.nativeStop() }
                 I2pdForegroundService.stop(getApplication())
                 I2pdForegroundService.waitUntilStopped(getApplication(), 20_000)
@@ -1048,6 +1050,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             }
             startPolling()
             startTunnelWatch(router)
+            callController.startWarmup()
         }
     }
 
@@ -1155,6 +1158,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         val profile = _state.value.profile
         if (profile.isBlank()) return false
         pollJob?.cancel()
+        callController.close()
         runCatching { NativeEngine.nativeStop() }
         // nativeStop destroys the session key that opens sealed downloads.
         SealedFiles.clear()
@@ -1203,6 +1207,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         }
         startPolling()
         loadHistory()
+        callController.startWarmup()
         return true
     }
 
@@ -1280,6 +1285,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                     }
                 }
             }
+            callController.close()
             runCatching { NativeEngine.nativeStop() }
             sessionPassword = ""
             MemoryImages.clear()
@@ -2741,6 +2747,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             NativeEngine.nativeSetListener(null)
         } else {
             NativeEngine.nativeSetListener(null)
+            callController.close()
             runCatching { NativeEngine.nativeStop() }
         }
         super.onCleared()

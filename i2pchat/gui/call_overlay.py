@@ -1245,13 +1245,16 @@ class CallOverlayWidget(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self.window(), tr("call.title"), str(exc))
             # Call may already be ended; if still incoming, restore buttons.
             phase = ""
+            want_video = False
             try:
                 if self._core is not None:
-                    phase = str(self._core.get_call_manager().snapshot().get("phase") or "")
+                    snap = self._core.get_call_manager().snapshot()
+                    phase = str(snap.get("phase") or "")
+                    want_video = bool(snap.get("want_video"))
             except Exception:
                 phase = ""
             if phase == "incoming":
-                self._set_status(self._incoming_text(bool(state.get("want_video"))))
+                self._set_status(self._incoming_text(want_video))
                 self._accept_btn.show()
                 self._reject_btn.show()
                 self._hangup_btn.hide()

@@ -154,6 +154,87 @@ class CallSessionCancelTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(accept_task, timeout=2.0)
         self.assertFalse(any(s.startswith("CALL_ACCEPT|") for s in signals))
 
+    async def test_accept_wait_does_not_cancel_a_slow_tunnel_build(self) -> None:
+        release = asyncio.Event()
+        signals: list[str] = []
+
+        async def open_dg(session_id: str) -> FakeDatagram:
+            await release.wait()
+            return FakeDatagram(local_destination_b64="P" * 100, local_b32="zzzz.b32.i2p")
+
+        async def send_signal(peer: str, body: str) -> bool:
+            signals.append(body)
+            return True
+
+        mgr = CallSessionManager(
+            sam_address=("127.0.0.1", 7656),
+            send_signal=send_signal,
+            open_datagram=open_dg,  # type: ignore[arg-type]
+        )
+        await mgr.handle_signal(
+            "peer.b32.i2p",
+            CallInvite("cid-slow", True, False, "opus,jpeg", 320_000, "R" * 100).encode(),
+        )
+        with mock.patch.object(call_session_mod, "ACCEPT_SETUP_TIMEOUT_S", 0.05):
+            with self.assertRaises(RuntimeError) as caught:
+                await mgr.accept_incoming()
+        self.assertIn("timed out", str(caught.exception))
+        self.assertEqual(mgr.state.phase, CallPhase.INCOMING)
+        # The build is still running. Letting it finish must make the next accept work,
+        # instead of finding a cancelled setup.
+        release.set()
+        state = await mgr.accept_incoming()
+        self.assertEqual(state.phase, CallPhase.ACTIVE)
+        self.assertTrue(any(s.startswith("CALL_ACCEPT|") for s in signals))
+        await mgr.hangup()
+
+    async def test_next_call_reuses_the_datagram_session(self) -> None:
+        open_count = 0
+        held: dict[str, FakeDatagram] = {}
+        signals: list[str] = []
+
+        async def open_dg(session_id: str) -> FakeDatagram:
+            nonlocal open_count
+            open_count += 1
+            dg = FakeDatagram()
+            held["dg"] = dg
+            return dg
+
+        async def send_signal(peer: str, body: str) -> bool:
+            signals.append(body)
+            return True
+
+        mgr = CallSessionManager(
+            sam_address=("127.0.0.1", 7656),
+            send_signal=send_signal,
+            open_datagram=open_dg,  # type: ignore[arg-type]
+        )
+        mgr.start_warmup()
+        assert mgr._warmup_task is not None
+        await mgr._warmup_task
+        self.assertEqual(open_count, 1)
+
+        await mgr.start_outgoing("peer.b32.i2p", video=True)
+        for _ in range(50):
+            if any(body.startswith("CALL_INVITE|") for body in signals):
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(open_count, 1)
+        await mgr.hangup()
+        self.assertIs(mgr._dg, held["dg"])
+        self.assertFalse(held["dg"].closed)
+
+        await mgr.start_outgoing("peer.b32.i2p", video=True)
+        for _ in range(50):
+            if sum(body.startswith("CALL_INVITE|") for body in signals) >= 2:
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(open_count, 1)
+        self.assertEqual(sum(body.startswith("CALL_INVITE|") for body in signals), 2)
+        await mgr.close()
+        self.assertIsNone(mgr._dg)
+        self.assertTrue(held["dg"].closed)
+
 
 class CallMediaPathTests(unittest.IsolatedAsyncioTestCase):
     async def _active_outgoing(self, accept_token: str, **kw):

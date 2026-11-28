@@ -6071,6 +6071,10 @@ class I2PChatCore:
             )
             asyncio.create_task(self._ensure_blindbox_runtime_started())
 
+        # Call media is a second destination. Build it beside the chat tunnels
+        # so a video call does not wait another half minute on SESSION CREATE.
+        self.get_call_manager().start_warmup()
+
         my_address = self.my_dest.base32 + ".b32.i2p"
         my_addr_display = self.my_dest.base32
         self._emit_system("Building I2P tunnels (may take 1–2 min)...")
@@ -11324,6 +11328,12 @@ class I2PChatCore:
                 logger.warning("call hangup timed out during shutdown")
             except Exception:
                 logger.debug("call hangup during shutdown failed", exc_info=True)
+            try:
+                await asyncio.wait_for(self._call_manager.close(), timeout=3.0)
+            except asyncio.TimeoutError:
+                logger.warning("call datagram close timed out during shutdown")
+            except Exception:
+                logger.debug("call datagram close during shutdown failed", exc_info=True)
         self.session_manager.transition_transport(
             TransportState.SHUTTING_DOWN, reason="shutdown"
         )

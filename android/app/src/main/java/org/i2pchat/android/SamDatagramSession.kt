@@ -68,6 +68,8 @@ class SamDatagramSession private constructor(
         }
     }
 
+    fun isClosed(): Boolean = closed.get()
+
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { udp.close() }

@@ -62,13 +62,18 @@ SendSignal = Callable[[str, str], Awaitable[bool]]
 OnCallEvent = Callable[[str, dict[str, Any]], None]
 OpenDatagram = Callable[..., Awaitable[DatagramSession]]
 
-ACCEPT_SETUP_TIMEOUT_S = 30.0
+# i2pd answers SESSION CREATE only after the call tunnels exist. That is often
+# one or two minutes, and the SAM client already waits 180s. Cutting the accept
+# off at 30s cancelled that build and showed "DATAGRAM setup timed out".
+ACCEPT_SETUP_TIMEOUT_S = 180.0
 REMOTE_DEST_MIN_LEN = 80
 RESOLVE_TIMEOUT_S = 20.0
 RESOLVE_BACKOFF_MAX_S = 30.0
 
-# Call media goes over its own DATAGRAM session; these are its tunnel defaults
+# Call media goes over its own DATAGRAM destination; these are its tunnel defaults
 # (hop count follows the router setting, 4 unless the user changed it).
+# The destination is built once, at startup, and kept across calls. A new one
+# per call is what made video sit for half a minute on SESSION CREATE.
 CALL_TUNNEL_QUANTITY = 3
 CALL_TUNNEL_BACKUP_QUANTITY = 1
 # Spread the fragments of one video frame instead of bursting them into the tunnel.
@@ -76,7 +81,6 @@ VIDEO_FRAGMENT_PACE_S = 0.002
 # One XOR parity packet per fragmented video frame (recovers any single lost fragment).
 VIDEO_PARITY_ENABLED = True
 _VIDEO_PTYPES = (TYPE_VIDEO_KEY, TYPE_VIDEO_DELTA, TYPE_VIDEO_JPEG)
-# A malicious contact can hang up and invite again to force new tunnels.
 # One invite from the same peer every few seconds, and only a handful per minute.
 INVITE_COOLDOWN_S = 5.0
 INVITE_WINDOW_S = 60.0
@@ -193,6 +197,10 @@ class CallSessionManager:
         self.state = CallState()
         self.prefs: CallPrefs = load_call_prefs(profile)
         self._dg: Optional[DatagramSession] = None
+        # One media destination for the life of the app. Calls reuse it.
+        self._dg_gate = asyncio.Lock()
+        self._warmup_task: Optional[asyncio.Task[None]] = None
+        self._closed = False
         self._seq = 0
         self._audio_seq = 0
         self._lock = asyncio.Lock()
@@ -315,6 +323,48 @@ class CallSessionManager:
             )
             return self.state
 
+    def start_warmup(self) -> None:
+        """Build the media destination now, so a call does not wait on new tunnels."""
+        if self._closed:
+            return
+        dg = self._dg
+        if dg is not None and not getattr(dg, "control_closed", False):
+            return
+        task = self._warmup_task
+        if task is not None and not task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._warmup_task = loop.create_task(self._warmup(), name="call-dg-warmup")
+
+    async def _warmup(self) -> None:
+        try:
+            await self._ensure_datagram()
+            logger.info("Call media datagram session is ready")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.info("Call media datagram warmup failed", exc_info=True)
+
+    async def close(self) -> None:
+        """Drop the media destination. Shutdown only — hangup keeps it."""
+        self._closed = True
+        task = self._warmup_task
+        self._warmup_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        async with self._dg_gate:
+            dg = self._dg
+            self._dg = None
+        if dg is not None:
+            await self._close_dg(dg)
+
     async def accept_incoming(self) -> CallState:
         async with self._lock:
             if self.state.phase != CallPhase.INCOMING:
@@ -329,9 +379,13 @@ class CallSessionManager:
             setup = self._setup_task
 
         dg: Optional[DatagramSession] = self._dg
+        if dg is not None and getattr(dg, "control_closed", False):
+            dg = None
         if dg is None and setup is not None:
             try:
-                dg = await asyncio.wait_for(setup, timeout=ACCEPT_SETUP_TIMEOUT_S)
+                # shield: wait_for cancels whatever it awaits, and cancelling the
+                # setup task aborts the tunnel build that was about to finish.
+                dg = await asyncio.wait_for(asyncio.shield(setup), timeout=ACCEPT_SETUP_TIMEOUT_S)
             except asyncio.TimeoutError as exc:
                 raise RuntimeError("DATAGRAM setup timed out") from exc
             except asyncio.CancelledError as exc:
@@ -339,10 +393,9 @@ class CallSessionManager:
             except Exception as exc:
                 raise RuntimeError(f"DATAGRAM setup failed: {exc}") from exc
         if dg is None:
-            # Prefetch missing/failed — open now (hangup bumps generation).
+            # Prefetch missing or failed — the shared session may still be warming up.
             try:
-                await self._await_previous_dg_close()
-                dg = await self._open_datagram_impl(f"call-{uuid.uuid4().hex[:10]}")
+                dg = await self._ensure_datagram()
             except asyncio.CancelledError as exc:
                 raise RuntimeError("Call ended while accepting") from exc
             except Exception as exc:
@@ -646,6 +699,23 @@ class CallSessionManager:
         """Send Opus only when the peer advertised it (Android without an Opus codec does not)."""
         return codecs_include(self.state.codecs, "opus") and opus_available()
 
+    async def _ensure_datagram(self) -> DatagramSession:
+        """Open the media destination once and reuse it for every call."""
+        async with self._dg_gate:
+            dg = self._dg
+            if dg is not None and not getattr(dg, "control_closed", False):
+                return dg
+            if dg is not None:
+                self._dg = None
+                await self._close_dg(dg)
+            await self._await_previous_dg_close()
+            opened = await self._open_datagram_impl(f"call-{uuid.uuid4().hex[:10]}")
+            if self._closed:
+                await self._close_dg(opened)
+                raise asyncio.CancelledError()
+            self._dg = opened
+            return opened
+
     async def _outgoing_setup(
         self,
         gen: int,
@@ -655,12 +725,10 @@ class CallSessionManager:
         prefs: CallPrefs,
         media_key: Optional[bytes] = None,
     ) -> Optional[DatagramSession]:
-        dg: Optional[DatagramSession] = None
         try:
-            await self._await_previous_dg_close()
-            dg = await self._open_datagram_impl(f"call-{uuid.uuid4().hex[:10]}")
-            if self._generation != gen:
-                await self._close_dg(dg)
+            dg = await self._ensure_datagram()
+            # Hangup keeps the destination. It must not send an invite for a dead call.
+            if self._generation != gen or self.state.phase != CallPhase.OUTGOING:
                 return None
             token = datagram_token(dg)
             invite = CallInvite(
@@ -675,27 +743,21 @@ class CallSessionManager:
             ok = await self.send_signal(peer, invite.encode())
             async with self._lock:
                 if self._generation != gen or self.state.phase != CallPhase.OUTGOING:
-                    await self._close_dg(dg)
                     return None
                 if not ok:
                     self.state.error = "signal failed"
                     await self._begin_teardown_unlocked("signal failed")
                     await self._finish_teardown_unlocked("signal failed")
                     return None
-                self._dg = dg
                 self.state.local_datagram_b32 = dg.local_b32
                 self.state.local_datagram_b64 = dg.local_destination_b64
                 self._setup_task = None
                 self._emit("outgoing")
                 return dg
         except asyncio.CancelledError:
-            if dg is not None:
-                await self._close_dg(dg)
             raise
         except Exception as exc:
             logger.warning("Outgoing DATAGRAM setup failed: %s", exc, exc_info=True)
-            if dg is not None:
-                await self._close_dg(dg)
             async with self._lock:
                 if self._generation == gen and self.state.phase == CallPhase.OUTGOING:
                     self.state.error = str(exc)
@@ -704,26 +766,18 @@ class CallSessionManager:
             return None
 
     async def _prefetch_datagram(self, gen: int) -> Optional[DatagramSession]:
-        dg: Optional[DatagramSession] = None
         try:
-            await self._await_previous_dg_close()
-            dg = await self._open_datagram_impl(f"call-{uuid.uuid4().hex[:10]}")
+            dg = await self._ensure_datagram()
             async with self._lock:
                 if self._generation != gen or self.state.phase != CallPhase.INCOMING:
-                    await self._close_dg(dg)
                     return None
-                self._dg = dg
                 self.state.local_datagram_b32 = dg.local_b32
                 self.state.local_datagram_b64 = dg.local_destination_b64
                 return dg
         except asyncio.CancelledError:
-            if dg is not None:
-                await self._close_dg(dg)
             raise
         except Exception as exc:
             logger.warning("Incoming DATAGRAM prefetch failed: %s", exc, exc_info=True)
-            if dg is not None:
-                await self._close_dg(dg)
             async with self._lock:
                 if self._generation == gen and self._setup_task is asyncio.current_task():
                     self._setup_task = None
@@ -1019,7 +1073,7 @@ class CallSessionManager:
         return task
 
     async def _begin_teardown_unlocked(self, reason: str) -> None:
-        """Bump generation, cancel setup, emit ending — close DG in finish."""
+        """Bump generation and cancel setup. The media destination stays up."""
         self._generation += 1
         self.state.phase = CallPhase.ENDING
         self._cancel_setup_task()
@@ -1029,8 +1083,8 @@ class CallSessionManager:
             await self._finish_teardown_unlocked(reason)
 
     async def _finish_teardown_unlocked(self, reason: str) -> None:
-        dg = self._dg
-        self._dg = None
+        # Leave self._dg open. Closing it drops the LeaseSet, and the next
+        # call waits again while i2pd builds a new destination.
         peer = self.state.peer
         call_id = self.state.call_id
         err = self.state.error
@@ -1043,11 +1097,6 @@ class CallSessionManager:
         if task is not None and not task.done():
             task.cancel()
         self._emit("ended", reason=reason, peer=peer, call_id=call_id)
-        if dg is not None:
-            # Close off the signal path so hangup stays snappy, but the next
-            # call must wait: opening a new DATAGRAM while the old reader is
-            # still dying makes one direction (usually RX) go silent.
-            self._schedule_dg_close(dg)
 
     async def _teardown_unlocked(self, reason: str) -> None:
         await self._begin_teardown_unlocked(reason)
