@@ -140,18 +140,18 @@ class CallQualityTest {
         val b = PlayoutBuffer { now }
         val frame = ShortArray(CallAudioFormat.FRAME_SAMPLES)
         assertNull(b.pull(frame.size))
-        // 120 ms = 6 frames before playback starts
-        repeat(5) { b.push(frame) }
+        // 200 ms = 10 frames before playback starts
+        repeat(9) { b.push(frame) }
         assertNull(b.pull(frame.size))
         b.push(frame)
         assertNotNull(b.pull(frame.size))
-        repeat(5) { assertNotNull(b.pull(frame.size)) }
+        repeat(9) { assertNotNull(b.pull(frame.size)) }
         // starve for longer than the threshold
         now += 400
         assertNull(b.pull(frame.size))
         assertEquals(PlayoutBuffer.BASE_PREBUF_MS + PlayoutBuffer.STEP_UP_MS, b.prebufMs)
-        // calm for a while: the buffer relaxes again
-        repeat(8) { b.push(frame) }
+        // calm for a while: the buffer relaxes again (240 ms = 12 frames)
+        repeat(12) { b.push(frame) }
         assertNotNull(b.pull(frame.size))
         now += PlayoutBuffer.CALM_MS + 1
         assertNotNull(b.pull(frame.size))

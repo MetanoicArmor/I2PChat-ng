@@ -71,17 +71,18 @@ def _qt_multimedia():
     return QtMultimedia
 
 PCM_FRAMES_PER_PACKET = 5  # 5 x 20 ms = 100 ms of PCM per datagram
-PLAY_PREBUFFER_MS = 120
-PLAY_MAX_BUFFER_MS = 500
+# Prebuffer must cover one audio-datagram gap (100 ms) plus I2P jitter.
+PLAY_PREBUFFER_MS = 200
+PLAY_MAX_BUFFER_MS = 700
 # Adaptive jitter buffer: grows after underruns, relaxes after a calm stretch.
-PLAY_PREBUFFER_MAX_MS = 260
+PLAY_PREBUFFER_MAX_MS = 400
 PLAY_PREBUFFER_STEP_UP_MS = 40
 PLAY_PREBUFFER_STEP_DOWN_MS = 20
 PLAY_PREBUFFER_CALM_S = 20.0
 # Opus expected-loss hint (drives in-band FEC redundancy).
-OPUS_LOSS_BASE_PCT = 15
+OPUS_LOSS_BASE_PCT = 20
 OPUS_LOSS_PER_LEVEL_PCT = 4
-OPUS_LOSS_MAX_PCT = 35
+OPUS_LOSS_MAX_PCT = 40
 
 # Радиусы как у главного чата (ChatSurface / menus / buttons): macOS-style chrome.
 # Кратно сетке UI: surface 14, content 12, controls 9.
@@ -1688,9 +1689,9 @@ class CallOverlayWidget(QtWidgets.QWidget):
                 chunk, allow_opus=bool(snap.get("uses_opus", True))
             )
             if is_opus:
-                # Ten frames per datagram: 5 messages a second instead of 50.
-                # Fifty separate I2P datagrams a second sit in the i2pd queue,
-                # so voice arrives late and in pieces and the return path dies.
+                # Five frames per datagram (~10/s). Fifty separate I2P datagrams
+                # a second queued voice into seconds of delay; a 200 ms pack
+                # starved the playout buffer between arrivals.
                 self._opus_out.append(encoded)
                 if len(self._opus_out) >= AUDIO_BUNDLE_FRAMES:
                     frames = self._opus_out

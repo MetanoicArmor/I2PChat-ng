@@ -189,6 +189,17 @@ def test_audio_burst_loss_uses_plc_then_fec():
     assert c.concealed == 2 and c.fec_recovered == 1
 
 
+def test_audio_lost_bundle_is_concealed():
+    """One missing datagram that carried several frames must still get PLC."""
+    c = _codec()
+    frames = [b"a", b"b", b"c", b"d", b"e"]
+    c.decode_frames(frames, opus=True, seq=1, seq_tracked=True, gap_frames=5)
+    out = c.decode_frames(frames, opus=True, seq=3, seq_tracked=True, gap_frames=5)
+    # gap=2 → 5 missing frames → 4 PLC + 1 FEC, then the five new frames
+    assert _kinds(out) == b"PPPPF" + b"N" * 5
+    assert c.concealed == 4 and c.fec_recovered == 1
+
+
 def test_audio_huge_gap_is_not_concealed_and_late_packets_dropped():
     c = _codec()
     c.decode_stream(b"x", opus=True, seq=10, seq_tracked=True)

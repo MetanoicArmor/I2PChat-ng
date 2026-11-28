@@ -51,7 +51,8 @@ object CallMediaFraming {
     const val FLAG_AUDIO_BUNDLE = 0x08
 
     /** 200 ms of Opus per datagram. One datagram per 20 ms frame stalls an I2P tunnel. */
-    const val AUDIO_BUNDLE_FRAMES = 10
+    // 100 ms per datagram (~10/s). A 200 ms pack left holes in playout.
+    const val AUDIO_BUNDLE_FRAMES = 5
     private const val OPUS_FRAME_MAX = 1275
 
     fun packAudioFrames(frames: List<ByteArray>): ByteArray {

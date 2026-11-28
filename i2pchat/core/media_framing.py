@@ -46,7 +46,9 @@ FLAG_AUDIO_SEQ = 0x04
 # Payload is several Opus frames: uint16be length + bytes, repeated.
 # One I2P datagram per 20 ms frame fills the tunnel queue and the call stalls.
 FLAG_AUDIO_BUNDLE = 0x08
-AUDIO_BUNDLE_FRAMES = 10  # 200 ms at 20 ms frames
+# 100 ms per datagram (~10/s). A 200 ms pack left holes: the jitter buffer is
+# shallower than the gap between arrivals, and one lost pack exceeded PLC.
+AUDIO_BUNDLE_FRAMES = 5
 _OPUS_FRAME_MAX = 1275
 _FRAME_LEN = struct.Struct(">H")
 

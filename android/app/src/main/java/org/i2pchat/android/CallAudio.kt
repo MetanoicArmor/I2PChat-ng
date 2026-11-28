@@ -260,7 +260,8 @@ class AudioSeqTracker {
     }
 
     companion object {
-        const val MAX_CONCEAL = 6
+        // Cover at least one lost Opus bundle (CallMediaFraming.AUDIO_BUNDLE_FRAMES).
+        const val MAX_CONCEAL = 12
     }
 }
 
@@ -358,9 +359,10 @@ class PlayoutBuffer(
     }
 
     companion object {
-        const val BASE_PREBUF_MS = 120
-        const val MAX_PREBUF_MS = 260
-        const val MAX_BUFFER_MS = 500
+        // Cover one audio-datagram gap (100 ms) plus typical I2P jitter.
+        const val BASE_PREBUF_MS = 200
+        const val MAX_PREBUF_MS = 400
+        const val MAX_BUFFER_MS = 700
         const val STEP_UP_MS = 40
         const val STEP_DOWN_MS = 20
         const val CALM_MS = 20_000L

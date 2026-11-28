@@ -132,9 +132,10 @@ class AudioCodec:
     that may be bundled under vendor/codecs), so PCM16 is the fallback transport.
     """
 
-    # Max consecutive lost frames we try to conceal; a larger gap is a pause/restart.
-    MAX_CONCEAL_FRAMES = 6
-    DEFAULT_LOSS_PERC = 15
+    # Cover at least one lost audio bundle (AUDIO_BUNDLE_FRAMES). A larger gap
+    # is treated as a pause/restart rather than a long stretch of PLC.
+    MAX_CONCEAL_FRAMES = 12
+    DEFAULT_LOSS_PERC = 20
 
     def __init__(self, bitrate_bps: int = 32_000) -> None:
         self.bitrate_bps = max(12_000, min(64_000, int(bitrate_bps)))
