@@ -4,6 +4,7 @@ Versioned release write-ups for I2PChat live in this directory (`docs/releases/`
 
 | Version | Notes |
 |--------|--------|
+| **1.7.1** | [RELEASE_1.7.1.md](RELEASE_1.7.1.md) — Call media E2E (I2C3); I2P-safe audio/video pacing; warm reuse of call DATAGRAM; 48 kHz voice and shorter playout |
 | **1.7.0** | [RELEASE_1.7.0.md](RELEASE_1.7.0.md) — Call quality + security parity (desktop/Android); one-way video/parity/LeaseSet warmup fixes; Android call safe insets and tap-to-expand video |
 | **1.6.3** | [RELEASE_1.6.3.md](RELEASE_1.6.3.md) — File transfer serialize + auto-accept + multi-file/`/savefile`; Android themed chat wallpapers; media viewer survives rotation; emoji caret; screenshots |
 | **1.6.2** | [RELEASE_1.6.2.md](RELEASE_1.6.2.md) — Avatars sync; TUI `//` and `/reply N text`; Android media/time/emoji/delete/SAM reconnect; chat FGS keeps session in background (#46); Firejail; signed checksums |
