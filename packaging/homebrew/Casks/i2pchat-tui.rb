@@ -1,13 +1,13 @@
 cask "i2pchat-tui" do
-  version "1.7.1"
+  version "1.7.2"
 
   on_arm do
-    sha256 "ddcf0d3e206e264ff67dade8d1191d5c5200df9c348dac8f4bc57856e83ce05d"
+    sha256 "d59eecdc77663f2c2fa6a279bfef5fc517546655afafc32d77c47724980c7e84"
 
     url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-arm64-tui-v#{version}.zip"
   end
   on_intel do
-    sha256 "75cca5a851e727f699e394528d28c7298a3746e3e606a778e9bab93d56cd8125"
+    sha256 "2e57a5307fbe1fbd0fd1e9125323629a503bf0a7826cabe7a4a62fc3e3023ccf"
 
     url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-x64-tui-v#{version}.zip"
   end
