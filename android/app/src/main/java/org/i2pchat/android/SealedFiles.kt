@@ -24,9 +24,19 @@ class SealedFileStore {
     fun contains(peer: String, id: String): Boolean = items.containsKey(key(peer, id))
 
     @Synchronized
-    fun removePeer(peer: String) {
+    fun take(peer: String, id: String): Entry? = items.remove(key(peer, id))
+
+    @Synchronized
+    fun takePeer(peer: String): List<Entry> {
         val prefix = "$peer\n"
+        val found = items.filterKeys { it.startsWith(prefix) }.values.toList()
         items.keys.filter { it.startsWith(prefix) }.forEach { items.remove(it) }
+        return found
+    }
+
+    @Synchronized
+    fun removePeer(peer: String) {
+        takePeer(peer)
     }
 
     @Synchronized

@@ -64,9 +64,10 @@ void PeerLink::send(char msg_type, ByteView payload, std::uint64_t msg_id) {
         return;
     }
     try {
-        // Text (U) and signals (S, including delivery ACK) jump ahead of file
-        // chunks so a mid-transfer chat message is not stuck behind D/G frames.
-        const bool high = (msg_type == 'U' || msg_type == 'S');
+        // Text (U), signals (S, including delivery ACK) and keepalives (P) jump
+        // ahead of file chunks so a mid-transfer chat message is not stuck
+        // behind D/G frames and the peer still sees online pings.
+        const bool high = (msg_type == 'U' || msg_type == 'S' || msg_type == 'P');
         enqueue(peer_.send_message(msg_type, payload, msg_id), high);
     } catch (const std::exception& error) {
         finish(std::string("send failed: ") + error.what());
@@ -239,7 +240,8 @@ asio::awaitable<void> PeerLink::keepalive_loop() {
             co_return;
         }
         try {
-            enqueue(peer_.build_keepalive(next_keepalive_id_++));
+            // High priority: a file filling the normal outbox must not swallow pings.
+            enqueue(peer_.build_keepalive(next_keepalive_id_++), true);
         } catch (const std::exception& failure) {
             finish(std::string("keepalive failed: ") + failure.what());
             co_return;

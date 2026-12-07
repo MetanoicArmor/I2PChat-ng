@@ -19,12 +19,14 @@ from i2pchat.storage.chat_history import (
     _legacy_safe_peer_id,
     _safe_peer_id,
     apply_history_retention,
+    cached_media_paths,
     delete_history,
     derive_history_key,
     list_history_file_names,
     list_history_file_paths,
     load_history,
     normalize_peer_addr,
+    purge_cached_media_text,
     save_history,
 )
 
@@ -351,6 +353,35 @@ class DeriveHistoryKeyTests(unittest.TestCase):
         k1 = derive_history_key(IDENTITY_KEY)
         k2 = derive_history_key(secrets.token_bytes(32))
         self.assertNotEqual(k1, k2)
+
+
+class CachedMediaPurgeTests(unittest.TestCase):
+    def test_deletes_only_files_inside_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            downloads = os.path.join(td, "downloads")
+            images = os.path.join(td, "images")
+            outside = os.path.join(td, "outside")
+            os.makedirs(downloads)
+            os.makedirs(images)
+            os.makedirs(outside)
+            kept = os.path.join(outside, "secret.pdf")
+            received = os.path.join(downloads, "note.txt")
+            picture = os.path.join(images, "pic.png")
+            sealed = os.path.join(downloads, "seal_" + "ab" * 16 + ".bin")
+            for path in (kept, received, picture, sealed):
+                with open(path, "wb") as handle:
+                    handle.write(b"x")
+            seal_id = "seal_" + "ab" * 16
+            purge_cached_media_text(f"[file] {kept}", downloads, images)
+            purge_cached_media_text(f"[file] {received}", downloads, images)
+            purge_cached_media_text(f"[image] {picture}", downloads, images)
+            purge_cached_media_text(f"[file] {seal_id} report.pdf", downloads, images)
+            self.assertTrue(os.path.isfile(kept))
+            self.assertFalse(os.path.isfile(received))
+            self.assertFalse(os.path.isfile(picture))
+            self.assertFalse(os.path.isfile(sealed))
+            escaped = os.path.join(downloads, "..", "outside", "secret.pdf")
+            self.assertEqual(cached_media_paths(f"[file] {escaped}", downloads, images), [])
 
 
 if __name__ == "__main__":

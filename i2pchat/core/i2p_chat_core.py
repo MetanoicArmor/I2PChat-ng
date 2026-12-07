@@ -2228,6 +2228,11 @@ class I2PChatCore:
             TransportState.RECONNECTING, reason="scheduled-disconnect"
         )
 
+    # HMAC already proved the frame. A small hole is a skipped read, not an
+    # attacker; accept it so a delivery ACK in that frame is not thrown away.
+    # A much larger jump means the stream is no longer the same session.
+    _SEQ_GAP_ACCEPT = 32
+
     def _handle_channel_desync(
         self,
         peer_id: Optional[str],
@@ -2236,18 +2241,18 @@ class I2PChatCore:
         seq_expected: int,
         err_peer: Optional[str] = None,
     ) -> None:
-        """Tear down a desynced live channel and dial again immediately.
+        """Tear down a badly desynced channel and dial again, without a chat error.
 
-        Pending ACK confirmation is often lost with the stream; do not mark
-        outbound messages failed — bubbles stay ``sending`` until TTL prune.
+        The peer has often already accepted the message; a user-facing
+        "out of sync" line does not help and hides ``Message # delivered``.
+        Pending ACK confirmation is not marked failed — bubbles stay
+        ``sending`` until TTL prune or a later ACK.
         """
-        peer_label = err_peer
-        if not peer_label and peer_id:
-            peer_label = peer_id
-        self._emit_error(
-            "Secure channel out of sync"
-            + self._peer_protocol_err_suffix(peer_label)
-            + f" (seq got {seq_got}, expected {seq_expected})"
+        logger.warning(
+            "Secure channel out of sync (peer=%s seq got %s expected %s); reconnecting",
+            (err_peer or peer_id or "?")[:24],
+            seq_got,
+            seq_expected,
         )
         self._schedule_disconnect(peer_id)
         peer = self._normalize_peer_addr(peer_id or peer_label or "")
@@ -2438,6 +2443,85 @@ class I2PChatCore:
         for fut in waiters:
             if not fut.done():
                 fut.set_result(None)
+
+    async def _send_live_frame(
+        self,
+        writer: asyncio.StreamWriter,
+        sess: LivePeerSession,
+        msg_type: str,
+        content: str,
+        *,
+        peer_id: Optional[str] = None,
+        drain: bool = True,
+        priority: bool = True,
+        wait: bool = True,
+    ) -> int:
+        """Number a live frame and write it without racing an in-progress file send.
+
+        Seq assignment and the socket write share ``write_lock``, so a chat
+        message, delivery ACK, or keepalive cannot be numbered after a file
+        chunk and then hit the wire before it. While a file/image transfer is
+        active, U/S/P frames wait in front of the next chunk instead of
+        aborting the transfer.
+        """
+        fut: Optional[asyncio.Future] = None
+        async with sess.write_lock:
+            queued = sess.priority_frames
+            waiters = sess.priority_waiters
+            sess.priority_frames = []
+            sess.priority_waiters = []
+            for pending in queued:
+                writer.write(pending)
+            frame, msg_id = self.frame_message_with_id(
+                msg_type, content, peer_id=peer_id
+            )
+            defer = (
+                priority
+                and sess._file_transfer_active
+                and msg_type in ("U", "S", "P")
+            )
+            if defer:
+                sess.priority_frames.append(frame)
+                if wait:
+                    fut = asyncio.get_running_loop().create_future()
+                    sess.priority_waiters.append(fut)
+                if queued:
+                    await writer.drain()
+            else:
+                writer.write(frame)
+                if drain or queued:
+                    await writer.drain()
+            for waiter in waiters:
+                if not waiter.done():
+                    waiter.set_result(None)
+        if fut is not None and not fut.done():
+            await fut
+        return msg_id
+
+    async def _release_priority_frames(
+        self,
+        writer: asyncio.StreamWriter,
+        sess: LivePeerSession,
+    ) -> None:
+        """Write frames deferred during a transfer and wake anyone waiting on them.
+
+        Used when the transfer ends, including on failure, so a chat send cannot
+        stay parked until the next chunk that will never come.
+        """
+        async with sess.write_lock:
+            frames = sess.priority_frames
+            waiters = sess.priority_waiters
+            sess.priority_frames = []
+            sess.priority_waiters = []
+            try:
+                for frame in frames:
+                    writer.write(frame)
+                if frames:
+                    await writer.drain()
+            finally:
+                for fut in waiters:
+                    if not fut.done():
+                        fut.set_result(None)
 
     def _handshake_complete_for_peer_route(self, peer_for_route: str) -> bool:
         try:
@@ -9141,10 +9225,13 @@ class I2PChatCore:
                 frame_peer_id or peer_for_route
             )
             for chunk in chunks:
-                frame, msg_id = self.frame_message_with_id(
-                    "U", chunk, peer_id=frame_peer_id
+                msg_id = await self._send_live_frame(
+                    writer,
+                    live_sess,
+                    "U",
+                    chunk,
+                    peer_id=frame_peer_id,
                 )
-                await self._live_write_drain(writer, frame, sess=live_sess)
                 routing_pid = frame_peer_id or self._normalize_peer_addr(peer_for_route)
                 self._register_pending_ack(
                     text_ack_table,
@@ -9346,11 +9433,14 @@ class I2PChatCore:
                 self._emit_system(f"Sending file: {filename} ({filesize} bytes)")
 
                 header = f"{filename}|{filesize}"
-                header_frame, file_msg_id = self.frame_message_with_id(
-                    "F", header, peer_id=fpid
-                )
-                await self._live_write_drain(
-                    writer, header_frame, sess=sess, use_priority=False
+                file_msg_id = await self._send_live_frame(
+                    writer,
+                    sess,
+                    "F",
+                    header,
+                    peer_id=fpid,
+                    priority=False,
+                    wait=False,
                 )
                 routing_pid = fpid or self._normalize_peer_addr(peer_for_route)
                 self._register_pending_ack(
@@ -9405,32 +9495,38 @@ class I2PChatCore:
                         if not sess.conn:
                             raise ConnectionError("Connection lost during transfer")
 
-                        # Let queued U/ACK frames go out before the next D chunk.
-                        await self._flush_priority_frames(writer, sess=sess)
-
                         chunk = await asyncio.to_thread(f.read, chunk_size)
                         if not chunk:
                             break
 
                         encoded = base64.b64encode(chunk).decode()
-                        async with sess.write_lock:
-                            writer.write(
-                                self.frame_message("D", encoded, peer_id=fpid)
-                            )
+                        # Frames the chunk only after any queued text/ACK/ping,
+                        # under the same lock, so Send cannot tear the transfer.
+                        force_drain = pending_drains + 1 >= drain_batch
+                        t0 = time.monotonic()
+                        await self._send_live_frame(
+                            writer,
+                            sess,
+                            "D",
+                            encoded,
+                            peer_id=fpid,
+                            drain=force_drain,
+                            priority=False,
+                            wait=False,
+                        )
+                        if force_drain:
+                            if self._file_xfer_debug:
+                                dt = time.monotonic() - t0
+                                if dt >= 0.25:
+                                    logger.info(
+                                        "file xfer send: slow drain %.3fs bytes_sent=%s batch=%s",
+                                        dt,
+                                        sent + len(chunk),
+                                        drain_batch,
+                                    )
+                            pending_drains = 0
+                        else:
                             pending_drains += 1
-                            if pending_drains >= drain_batch:
-                                t0 = time.monotonic()
-                                await writer.drain()
-                                if self._file_xfer_debug:
-                                    dt = time.monotonic() - t0
-                                    if dt >= 0.25:
-                                        logger.info(
-                                            "file xfer send: slow drain %.3fs bytes_sent=%s batch=%s",
-                                            dt,
-                                            sent + len(chunk),
-                                            drain_batch,
-                                        )
-                                pending_drains = 0
 
                         sent += len(chunk)
                         if should_emit_file_progress(sent, len(chunk), filesize):
@@ -9447,12 +9543,14 @@ class I2PChatCore:
                     async with sess.write_lock:
                         await writer.drain()
 
-                await self._flush_priority_frames(writer, sess=sess)
-                await self._live_write_drain(
+                await self._send_live_frame(
                     writer,
-                    self.frame_message("E", "", peer_id=fpid),
-                    sess=sess,
-                    use_priority=False,
+                    sess,
+                    "E",
+                    "",
+                    peer_id=fpid,
+                    priority=False,
+                    wait=False,
                 )
 
                 info = FileTransferInfo(
@@ -9517,6 +9615,10 @@ class I2PChatCore:
             finally:
                 sess._file_transfer_active = False
                 sess._soft_signal_ack_since_drain = 0
+                try:
+                    await self._release_priority_frames(writer, sess)
+                except Exception:
+                    pass
 
     async def send_image_lines(
         self, lines: list[str], *, peer_address: Optional[str] = None
@@ -9639,11 +9741,14 @@ class I2PChatCore:
 
                 # Отправляем заголовок: G + filename|size
                 header = f"{filename}|{filesize}"
-                header_frame, image_msg_id = self.frame_message_with_id(
-                    "G", header, peer_id=fpid
-                )
-                await self._live_write_drain(
-                    writer, header_frame, sess=sess, use_priority=False
+                image_msg_id = await self._send_live_frame(
+                    writer,
+                    sess,
+                    "G",
+                    header,
+                    peer_id=fpid,
+                    priority=False,
+                    wait=False,
                 )
                 routing_pid = fpid or self._normalize_peer_addr(peer_for_route)
                 self._register_pending_ack(
@@ -9671,30 +9776,37 @@ class I2PChatCore:
                     if not sess.conn:
                         raise ConnectionError("Connection lost during transfer")
 
-                    await self._flush_priority_frames(writer, sess=sess)
-
                     chunk = payload[offset : offset + chunk_size]
                     offset += len(chunk)
                     if not chunk:
                         break
 
                     encoded = base64.b64encode(chunk).decode()
-                    async with sess.write_lock:
-                        writer.write(self.frame_message("G", encoded, peer_id=fpid))
+                    force_drain = pending_drains + 1 >= drain_batch
+                    t0 = time.monotonic()
+                    await self._send_live_frame(
+                        writer,
+                        sess,
+                        "G",
+                        encoded,
+                        peer_id=fpid,
+                        drain=force_drain,
+                        priority=False,
+                        wait=False,
+                    )
+                    if force_drain:
+                        if self._file_xfer_debug:
+                            dt = time.monotonic() - t0
+                            if dt >= 0.25:
+                                logger.info(
+                                    "file xfer image send: slow drain %.3fs bytes_sent=%s batch=%s",
+                                    dt,
+                                    sent + len(chunk),
+                                    drain_batch,
+                                )
+                        pending_drains = 0
+                    else:
                         pending_drains += 1
-                        if pending_drains >= drain_batch:
-                            t0 = time.monotonic()
-                            await writer.drain()
-                            if self._file_xfer_debug:
-                                dt = time.monotonic() - t0
-                                if dt >= 0.25:
-                                    logger.info(
-                                        "file xfer image send: slow drain %.3fs bytes_sent=%s batch=%s",
-                                        dt,
-                                        sent + len(chunk),
-                                        drain_batch,
-                                    )
-                            pending_drains = 0
 
                     sent += len(chunk)
                     if should_emit_file_progress(sent, len(chunk), filesize):
@@ -9713,13 +9825,14 @@ class I2PChatCore:
                     async with sess.write_lock:
                         await writer.drain()
 
-                await self._flush_priority_frames(writer, sess=sess)
-                # Отправляем маркер завершения
-                await self._live_write_drain(
+                await self._send_live_frame(
                     writer,
-                    self.frame_message("G", "__IMG_END__", peer_id=fpid),
-                    sess=sess,
-                    use_priority=False,
+                    sess,
+                    "G",
+                    "__IMG_END__",
+                    peer_id=fpid,
+                    priority=False,
+                    wait=False,
                 )
 
                 self._emit_file_event(
@@ -9789,6 +9902,10 @@ class I2PChatCore:
             finally:
                 sess._file_transfer_active = False
                 sess._soft_signal_ack_since_drain = 0
+                try:
+                    await self._release_priority_frames(writer, sess)
+                except Exception:
+                    pass
 
     async def send_control(self, signal: str) -> None:
         lap = self._last_active_peer_for_telemetry()
@@ -10039,7 +10156,7 @@ class I2PChatCore:
         while self._any_live_stream():
             await asyncio.sleep(self.KEEPALIVE_INTERVAL)
             for pid, ls in list(self._live_sessions.items()):
-                if not ls.conn or ls._file_transfer_active:
+                if not ls.conn:
                     continue
                 if not (
                     ls.handshake_complete and ls.use_encryption and ls.shared_key
@@ -10047,8 +10164,11 @@ class I2PChatCore:
                     continue
                 try:
                     _, w = ls.conn
-                    w.write(self.frame_message("P", "", peer_id=pid))
-                    await w.drain()
+                    # During a file send this is queued ahead of the next chunk
+                    # instead of being skipped or written into the middle of a frame.
+                    await self._send_live_frame(
+                        w, ls, "P", "", peer_id=pid, wait=False
+                    )
                 except Exception:
                     self.session_manager.mark_live_failure(
                         reason="keepalive-failed",
@@ -11746,20 +11866,33 @@ class I2PChatCore:
                         self._schedule_disconnect(peer_id)
                         break
                     expected_seq = sess._recv_seq + 1
-                    if seq_num != expected_seq:
-                        logger.warning(
-                            "Replay/out-of-order frame detected: got=%d expected=%d peer=%s",
+                    if seq_num < expected_seq:
+                        # Authentic duplicate. Drop it and keep the session;
+                        # tearing down here is what hid delivery ACKs.
+                        logger.info(
+                            "Dropping replayed frame: got=%d expected=%d peer=%s",
                             seq_num,
                             expected_seq,
                             (err_peer or "?")[:24],
                         )
-                        self._handle_channel_desync(
-                            peer_id,
-                            seq_got=seq_num,
-                            seq_expected=expected_seq,
-                            err_peer=err_peer,
+                        continue
+                    if seq_num != expected_seq:
+                        gap = seq_num - expected_seq
+                        if gap > self._SEQ_GAP_ACCEPT:
+                            self._handle_channel_desync(
+                                peer_id,
+                                seq_got=seq_num,
+                                seq_expected=expected_seq,
+                                err_peer=err_peer,
+                            )
+                            break
+                        logger.warning(
+                            "Accepting frame after %d skipped seq(s): got=%d expected=%d peer=%s",
+                            gap,
+                            seq_num,
+                            expected_seq,
+                            (err_peer or "?")[:24],
                         )
-                        break
 
                     decrypted = crypto.decrypt_message(recv_enc, encrypted_body)
                     if decrypted is None:
@@ -11817,14 +11950,13 @@ class I2PChatCore:
                     # Подтверждение доставки по MSG_ID (vNext)
                     if msg_id:
                         try:
-                            await self._write_signal_frame_maybe_soft_drain(
+                            await self._send_live_frame(
                                 writer,
-                                self.frame_message(
-                                    "S",
-                                    f"__SIGNAL__:MSG_ACK|{msg_id}",
-                                    peer_id=peer_id,
-                                ),
-                                sess=sess,
+                                sess,
+                                "S",
+                                f"__SIGNAL__:MSG_ACK|{msg_id}",
+                                peer_id=peer_id,
+                                wait=False,
                             )
                         except Exception:
                             pass
@@ -11930,14 +12062,13 @@ class I2PChatCore:
                                     self._emit_inline_image(safe_path, is_from_me=False)
                                     try:
                                         ack_id = sess._incoming_image_msg_id or 0
-                                        await self._write_signal_frame_maybe_soft_drain(
+                                        await self._send_live_frame(
                                             writer,
-                                            self.frame_message(
-                                                "S",
-                                                f"__SIGNAL__:IMG_ACK|{filename}|{ack_id}",
-                                                peer_id=peer_id,
-                                            ),
-                                            sess=sess,
+                                            sess,
+                                            "S",
+                                            f"__SIGNAL__:IMG_ACK|{filename}|{ack_id}",
+                                            peer_id=peer_id,
+                                            wait=False,
                                         )
                                     except Exception:
                                         pass
@@ -12261,14 +12392,14 @@ class I2PChatCore:
                         sess.incoming_info = None
                         # Подтверждение получения файла (галочки у отправителя); отправляем basename, чтобы совпало с file_name у отправителя
                         try:
-                            writer.write(
-                                self.frame_message(
-                                    "S",
-                                    f"__SIGNAL__:FILE_ACK|{os.path.basename(ack_filename)}|{ack_msg_id}",
-                                    peer_id=peer_id,
-                                )
+                            await self._send_live_frame(
+                                writer,
+                                sess,
+                                "S",
+                                f"__SIGNAL__:FILE_ACK|{os.path.basename(ack_filename)}|{ack_msg_id}",
+                                peer_id=peer_id,
+                                wait=False,
                             )
-                            await writer.drain()
                         except Exception:
                             pass
                         sess._incoming_file_msg_id = None

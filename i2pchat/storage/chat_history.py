@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import struct
 from datetime import datetime, timedelta, timezone
@@ -432,6 +433,59 @@ def load_history(
     except Exception as e:
         logger.warning("Failed to parse history JSON from %s: %s", path, e)
         return []
+
+
+_SEAL_ID = re.compile(r"^seal_[0-9a-f]{32}$")
+
+
+def path_is_inside_directory(path: str, directory: str) -> bool:
+    """True when `path` stays inside `directory` after resolving symlinks."""
+    if not path or not directory:
+        return False
+    try:
+        real_path = os.path.realpath(path)
+        real_dir = os.path.realpath(directory)
+        if real_path == real_dir:
+            return False
+        return os.path.commonpath([real_path, real_dir]) == real_dir
+    except (OSError, ValueError):
+        return False
+
+
+def cached_media_paths(text: str, downloads_dir: str, images_dir: str) -> list[str]:
+    """Cache files named by one history row. Paths outside the cache are omitted."""
+    raw = text or ""
+    body = ""
+    kind = ""
+    if raw.startswith("[file] "):
+        kind = "file"
+        body = raw[len("[file] ") :].strip()
+    elif raw.startswith("[image] "):
+        kind = "image"
+        body = raw[len("[image] ") :].strip()
+    if not body:
+        return []
+    if kind == "file" and "/" not in body and "\\" not in body:
+        token = body.split(" ", 1)[0]
+        if _SEAL_ID.match(token):
+            candidate = os.path.join(downloads_dir, token + ".bin")
+            if path_is_inside_directory(candidate, downloads_dir) and os.path.isfile(candidate):
+                return [os.path.realpath(candidate)]
+        return []
+    found: list[str] = []
+    for root in (downloads_dir, images_dir):
+        if path_is_inside_directory(body, root) and os.path.isfile(body):
+            found.append(os.path.realpath(body))
+            break
+    return found
+
+
+def purge_cached_media_text(text: str, downloads_dir: str, images_dir: str) -> None:
+    for path in cached_media_paths(text, downloads_dir, images_dir):
+        try:
+            os.remove(path)
+        except OSError:
+            logger.warning("Failed to delete cached file %s", path)
 
 
 def delete_history(

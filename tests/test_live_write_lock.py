@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import tempfile
 import unittest
 
@@ -121,6 +122,53 @@ class TestPriorityFlush(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.writer.written, [b"ACK-FRAME"])
         self.assertEqual(self.sess.priority_frames, [])
 
+    async def test_text_and_ping_leave_before_the_next_chunk(self) -> None:
+        self.sess._file_transfer_active = True
+        self.core.use_encryption = False
+
+        async def send_text() -> None:
+            await self.core._send_live_frame(
+                self.writer, self.sess, "U", "hello", wait=True
+            )
+
+        async def send_ping() -> None:
+            await asyncio.sleep(0.01)
+            await self.core._send_live_frame(
+                self.writer, self.sess, "P", "", wait=False
+            )
+
+        async def send_chunk() -> None:
+            await asyncio.sleep(0.03)
+            await self.core._send_live_frame(
+                self.writer,
+                self.sess,
+                "D",
+                "AAAA",
+                drain=True,
+                priority=False,
+                wait=False,
+            )
+
+        await asyncio.gather(send_text(), send_ping(), send_chunk())
+        types = [chr(frame[5]) for frame in self.writer.written]
+        self.assertEqual(types, ["U", "P", "D"])
+        self.assertIn(b"hello", self.writer.written[0])
+        self.assertIn(b"AAAA", self.writer.written[2])
+
+    async def test_deferred_text_unblocks_when_transfer_ends(self) -> None:
+        self.sess._file_transfer_active = True
+        self.core.use_encryption = False
+        send = asyncio.create_task(
+            self.core._send_live_frame(self.writer, self.sess, "U", "hello", wait=True)
+        )
+        await asyncio.sleep(0.02)
+        self.assertFalse(send.done())
+        self.sess._file_transfer_active = False
+        await self.core._release_priority_frames(self.writer, self.sess)
+        await asyncio.wait_for(send, timeout=1)
+        self.assertEqual(chr(self.writer.written[0][5]), "U")
+        self.assertIn(b"hello", self.writer.written[0])
+
 
 class TestTuiWorkerGroups(unittest.TestCase):
     def test_compose_uses_exclusive_compose_group(self) -> None:
@@ -133,6 +181,22 @@ class TestTuiWorkerGroups(unittest.TestCase):
         self.assertIn('group="transfer"', src)
         # Compose exclusivity must not share the transfer group name.
         self.assertNotIn('group="transfer", exclusive', src.replace(" ", ""))
+
+    def test_file_sends_target_the_selected_peer(self) -> None:
+        src = inspect.getsource(chat_python_mod)
+        for name in ("send_file", "send_image", "send_image_lines"):
+            for match in re.finditer(rf"\.{name}\(", src):
+                window = src[match.start(): match.start() + 180]
+                self.assertIn(
+                    "peer_address",
+                    window,
+                    f"{name} must name the selected peer, not current_peer_addr",
+                )
+
+    def test_media_refresh_keeps_scroll_when_rows_are_unchanged(self) -> None:
+        src = inspect.getsource(chat_python_mod)
+        self.assertIn("_row_snapshot", src)
+        self.assertIn("scroll_to", src)
 
 
 class TestIncomingStartMarker(unittest.TestCase):

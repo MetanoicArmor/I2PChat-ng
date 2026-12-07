@@ -2,6 +2,7 @@
     <string name="router_channel">Роутер I2P</string>
     <string name="chat_channel">Сессия чата</string>
     <string name="messages_channel">Сообщения</string>
+    <string name="trust_channel">Доверенные контакты</string>
     <string name="router_notification">I2PChat подключён к I2P. Пока туннели активны, расходуется батарея.</string>
     <string name="chat_notification">Профиль «%1$s» остаётся онлайн, чтобы принимать сообщения. Нажмите, чтобы открыть.</string>
 
@@ -342,7 +343,9 @@
     <string name="svc_start_failed">i2pd: %1$s</string>
     <string name="svc_config_failed">Не удалось настроить роутер</string>
 
-    <string name="notify_trust">Подтвердите ключ собеседника: %1$s…</string>
+    <string name="notify_trust_title">Добавить контакт в доверенные</string>
+    <string name="notify_trust_changed_title">Ключ контакта изменился</string>
+    <string name="notify_trust">%1$s просит добавить его в доверенные. Подтвердите ключ, чтобы начать переписку.</string>
     <string name="notify_file">Получен файл: %1$s</string>
     <string name="notify_image">Получено изображение</string>
     <string name="transfer_sending_file">Отправка файла</string>

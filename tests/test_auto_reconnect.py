@@ -91,8 +91,7 @@ def test_channel_desync_nudges_reconnect_without_marking_delivery_failed():
     finally:
         time_mod.monotonic = real_mono  # type: ignore[assignment]
 
-    assert errors and "Secure channel out of sync" in errors[0]
-    assert "seq got 5, expected 4" in errors[0]
+    assert errors == []
     core._schedule_disconnect.assert_called_once_with("peer.b32.i2p")
     core._ensure_auto_reconnect.assert_called_once()
     assert core._auto_reconnect.tick(10.0, secure=set(), jitter=_still) == ["peer.b32.i2p"]

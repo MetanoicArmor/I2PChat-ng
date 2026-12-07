@@ -102,17 +102,19 @@ _SYSTEM_RULES: tuple[_Rule, ...] = (
 _ERROR_RULES: tuple[_Rule, ...] = (
     _r(r"^Connection timed out", "peer.connect_failed", _U, SEVERITY_WARNING),
     _r(r"^Connection failed:", "peer.connect_failed", _U, SEVERITY_WARNING),
+    # Recovered inside the core (skip a hole, or redial). Not a chat line:
+    # the peer has usually already accepted the message.
     _r(
         r"^Secure channel out of sync(?: \(peer (?P<peer>[^)]+)\))?",
         "peer.channel_desync",
-        _U,
+        _V,
         SEVERITY_WARNING,
     ),
     # Legacy core wording (pre-1.5.x UI copy); keep matching for older logs/tests.
     _r(
         r"^Replay protection triggered(?: \(peer (?P<peer>[^)]+)\))?",
         "peer.channel_desync",
-        _U,
+        _V,
         SEVERITY_WARNING,
     ),
     _r(

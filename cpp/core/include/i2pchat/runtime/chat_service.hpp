@@ -276,6 +276,10 @@ public:
     void save_contacts();
 
     [[nodiscard]] std::vector<storage::HistoryEntry> history(std::string_view peer) const;
+    /// Drop the conversation: the in-memory copy, the history file, and cached
+    /// attachments that live under this profile's downloads or images directory.
+    /// A path outside those directories is left alone.
+    void clear_history(std::string_view peer);
     /// Drop one row from a conversation, in memory and on disk. A non-empty
     /// `message_id` is matched first; otherwise (or when it finds nothing) the
     /// row is matched by `kind`, `ts` and `text`. The last such row goes, so a

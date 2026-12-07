@@ -804,24 +804,15 @@ Java_org_i2pchat_android_NativeEngine_nativeStart(JNIEnv* env, jclass, jstring j
                 // Already on screen; the peer is just retrying.
                 return i2pchat::session::TrustDecision::Deferred;
             }
+            // No UI yet: do not remember the ask, so the next handshake
+            // can still raise the dialog and the notification.
+            if (g_engine.listener == nullptr) {
+                return i2pchat::session::TrustDecision::Deferred;
+            }
             g_engine.trust_asked[peer] = neu;
             const char* kind =
                 prompt == i2pchat::session::TrustPrompt::KeyChanged ? "keyChanged" : "firstSighting";
-            JNIEnv* local = g_engine.env();
-            if (local != nullptr) {
-                jstring j_kind = utf8_to_jstring(local, kind);
-                jstring j_peer = utf8_to_jstring(local, peer);
-                jstring j_new = utf8_to_jstring(local, neu);
-                jstring j_old = utf8_to_jstring(local, old);
-                g_engine.call_void(
-                    "onTrustPrompt",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                    j_kind, j_peer, j_new, j_old);
-                local->DeleteLocalRef(j_kind);
-                local->DeleteLocalRef(j_peer);
-                local->DeleteLocalRef(j_new);
-                local->DeleteLocalRef(j_old);
-            }
+            g_engine.emit_4string("onTrustPrompt", kind, peer, neu, old);
             return i2pchat::session::TrustDecision::Deferred;
         };
         // Kennedy g2387: auto-accept into downloads; Save as is a message-menu action.
@@ -1344,8 +1335,7 @@ Java_org_i2pchat_android_NativeEngine_nativeClearHistory(JNIEnv* env, jclass, js
     }
     const std::string addr = jstring_to_utf8(env, j_addr);
     try {
-        g_engine.on_core<void>(
-            [addr] { i2pchat::storage::delete_history(g_engine.service->paths(), addr); });
+        g_engine.on_core<void>([addr] { g_engine.service->clear_history(addr); });
     } catch (const std::exception& ex) {
         g_engine.emit_string("onError", ex.what());
     }

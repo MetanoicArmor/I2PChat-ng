@@ -127,6 +127,7 @@ import java.io.File
 import org.i2pchat.android.ui.ChatListScreen
 import org.i2pchat.android.ui.EmojiChars
 import org.i2pchat.android.ui.KeetComposer
+import org.i2pchat.android.ui.withoutImeEnterWordEcho
 import org.i2pchat.android.ui.KeetMessageBubble
 import org.i2pchat.android.ui.MediaViewerDialog
 import org.i2pchat.android.ui.MediaViewerRequest
@@ -488,60 +489,69 @@ fun MessageActionsDialog(
         it.isDirectory && (it.name == "downloads" || it.name == "images")
     }
     val plain = msg.text.isNotBlank() && att == null
-    val canReply = plain || att != null || msg.fileCaption.isNotBlank()
-    val detail = msg.deliveryHint.ifBlank { msg.deliveryReason }.trim()
+    val hasFile = path.isNotBlank() || memoryKey.isNotBlank() || sealedId.isNotBlank() ||
+        msg.fileCaption.isNotBlank()
+    val actions = messageMenuActions(
+        MessageMenuContext(
+            hasPath = path.isNotBlank(),
+            hasMemory = memoryKey.isNotBlank(),
+            hasSealed = sealedId.isNotBlank(),
+            hasFolder = folder != null,
+            hasCaptionOnly = msg.fileCaption.isNotBlank() && path.isBlank(),
+            hasText = msg.text.isNotBlank(),
+            hasFile = hasFile,
+            canReply = plain || att != null || msg.fileCaption.isNotBlank(),
+            canRetry = msg.retryable && plain,
+            canDelete = onDelete != null,
+            canSaveFile = onSaveFile != null,
+            canSaveMemory = onSaveMemoryImage != null,
+            canSaveSealed = onSaveSealed != null,
+        ),
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.menu_message_actions)) },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                if (path.isNotBlank()) {
-                    TextButton(onClick = { onOpen(path) }) { Text(stringResource(R.string.action_open)) }
-                    if (onSaveFile != null) {
-                        TextButton(onClick = { onSaveFile(path) }) { Text(stringResource(R.string.action_save_as)) }
-                    }
-                    TextButton(onClick = { onCopy(path) }) { Text(stringResource(R.string.menu_copy_path)) }
-                }
-                if (memoryKey.isNotBlank() && onSaveMemoryImage != null) {
-                    TextButton(onClick = { onSaveMemoryImage(memoryKey) }) {
-                        Text(stringResource(R.string.action_save_as))
-                    }
-                }
-                if (sealedId.isNotBlank() && onSaveSealed != null) {
-                    TextButton(onClick = { onSaveSealed(sealedId) }) {
-                        Text(stringResource(R.string.action_save_as))
-                    }
-                }
-                if (folder != null) {
-                    TextButton(onClick = { onOpenFolder(folder.absolutePath) }) { Text(stringResource(R.string.menu_open_folder)) }
-                    TextButton(onClick = { onCopy(folder.absolutePath) }) { Text(stringResource(R.string.menu_copy_folder)) }
-                }
-                if (msg.fileCaption.isNotBlank() && path.isBlank()) {
-                    TextButton(onClick = { onCopy(msg.fileCaption) }) { Text(stringResource(R.string.menu_copy_filename)) }
-                }
-                if (msg.text.isNotBlank()) {
-                    TextButton(onClick = { onCopy(msg.text) }) { Text(stringResource(R.string.menu_copy_text)) }
-                    if (msg.ts.isNotBlank()) {
-                        TextButton(onClick = { onCopy("[${msg.ts}] ${msg.sender}: ${msg.text}") }) {
-                            Text(stringResource(R.string.menu_copy_with_time))
-                        }
-                    }
-                }
-                if (canReply) {
-                    TextButton(onClick = onReply) { Text(stringResource(R.string.menu_reply)) }
-                }
-                if (msg.retryable && plain) {
-                    TextButton(onClick = onRetry) { Text(stringResource(R.string.menu_retry)) }
-                }
-                if (detail.isNotBlank()) {
-                    TextButton(onClick = { onCopy(detail) }) { Text(stringResource(R.string.menu_copy_delivery)) }
-                }
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text(
-                            stringResource(R.string.menu_delete_message),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                actions.forEach { action ->
+                    when (action) {
+                        MessageMenuAction.Reply ->
+                            TextButton(onClick = onReply) { Text(stringResource(R.string.menu_reply)) }
+                        MessageMenuAction.Open ->
+                            TextButton(onClick = { onOpen(path) }) { Text(stringResource(R.string.action_open)) }
+                        MessageMenuAction.SaveFile ->
+                            TextButton(onClick = { onSaveFile?.invoke(path) }) {
+                                Text(stringResource(R.string.action_save_as))
+                            }
+                        MessageMenuAction.SaveMemory ->
+                            TextButton(onClick = { onSaveMemoryImage?.invoke(memoryKey) }) {
+                                Text(stringResource(R.string.action_save_as))
+                            }
+                        MessageMenuAction.SaveSealed ->
+                            TextButton(onClick = { onSaveSealed?.invoke(sealedId) }) {
+                                Text(stringResource(R.string.action_save_as))
+                            }
+                        MessageMenuAction.OpenFolder ->
+                            TextButton(onClick = { onOpenFolder(folder!!.absolutePath) }) {
+                                Text(stringResource(R.string.menu_open_folder))
+                            }
+                        MessageMenuAction.CopyFilename ->
+                            TextButton(onClick = { onCopy(msg.fileCaption) }) {
+                                Text(stringResource(R.string.menu_copy_filename))
+                            }
+                        MessageMenuAction.CopyText ->
+                            TextButton(onClick = { onCopy(msg.text) }) {
+                                Text(stringResource(R.string.menu_copy_text))
+                            }
+                        MessageMenuAction.Retry ->
+                            TextButton(onClick = onRetry) { Text(stringResource(R.string.menu_retry)) }
+                        MessageMenuAction.Delete ->
+                            TextButton(onClick = { onDelete?.invoke() }) {
+                                Text(
+                                    stringResource(R.string.menu_delete_message),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                     }
                 }
             }
@@ -552,12 +562,21 @@ fun MessageActionsDialog(
     )
 }
 
+private val receivingFileHistory = Regex("""^Receiving file: (.+) \((\d+) bytes\)$""")
+
+/** The durable C++ row is English; show it as the start-of-receive marker. */
+fun historyNoticeText(context: android.content.Context, text: String): String {
+    val match = receivingFileHistory.matchEntire(text) ?: return text
+    val size = match.groupValues[2].toLongOrNull() ?: return text
+    return context.getString(R.string.transfer_peer_started_file, match.groupValues[1], size)
+}
+
 /** A non-message row stored in history (e.g. group membership changes). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryNoticeRow(msg: MessageUi, onLongClick: () -> Unit = {}) {
     Text(
-        msg.text,
+        historyNoticeText(LocalContext.current, msg.text),
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = {}, onLongClick = onLongClick)
@@ -1295,6 +1314,8 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
     val list = rememberLazyListState()
     // Follow the latest message unless the user scrolled the history away from the bottom.
     var stickToBottom by remember(id) { mutableStateOf(true) }
+    // The list lays out at the top. Ignore "not at the bottom" until the first jump to the end.
+    var openedAtEnd by remember(id) { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -1335,7 +1356,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
         snapshotFlow { list.isScrollInProgress }
             .distinctUntilChanged()
             .collect { scrolling ->
-                if (!scrolling) {
+                if (!scrolling && openedAtEnd) {
                     stickToBottom = list.isNearBottom()
                 }
             }
@@ -1499,8 +1520,15 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 if (!stickToBottom || shown.isEmpty() || search.isNotBlank()) return
                 list.animateScrollToItem(shown.lastIndex)
             }
-            LaunchedEffect(shown.size) {
-                scrollToBottomIfSticky()
+            LaunchedEffect(id, shown.size, search) {
+                if (shown.isEmpty() || search.isNotBlank()) return@LaunchedEffect
+                if (!openedAtEnd) {
+                    list.scrollToItem(shown.lastIndex)
+                    openedAtEnd = true
+                    stickToBottom = true
+                } else {
+                    scrollToBottomIfSticky()
+                }
             }
             // IME open/close and emoji↔keyboard swap resize the list; keep the end in frame when sticky.
             LaunchedEffect(imeBottomPx, emoji) {
@@ -1516,6 +1544,26 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 delay(16)
                 list.animateScrollToItem(shown.lastIndex)
             }
+            fun replyTo(target: MessageUi) {
+                val mine = target.kind == "out" || target.kind == "me"
+                val author = when {
+                    mine -> REPLY_AUTHOR_ME
+                    target.sender.isNotBlank() -> target.sender
+                    else -> title
+                }
+                val attachmentName = target.attachment?.displayName?.ifBlank { null }
+                    ?: target.fileCaption.ifBlank { null }
+                val summary = summarizeForReply(target.text, attachmentName)
+                bridge.setPendingReply(
+                    PendingReply(
+                        author = author,
+                        summary = summary.ifBlank { attachmentName ?: "message" },
+                        sourceText = target.text,
+                        messageId = target.messageId,
+                    ),
+                )
+                messageMenu = null
+            }
             messageMenu?.let { msg ->
                 MessageActionsDialog(
                     msg = msg,
@@ -1525,26 +1573,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                         clipboard.setPrimaryClip(ClipData.newPlainText("i2pchat", text))
                         messageMenu = null
                     },
-                    onReply = {
-                        val mine = msg.kind == "out" || msg.kind == "me"
-                        val author = when {
-                            mine -> REPLY_AUTHOR_ME
-                            msg.sender.isNotBlank() -> msg.sender
-                            else -> title
-                        }
-                        val attachmentName = msg.attachment?.displayName?.ifBlank { null }
-                            ?: msg.fileCaption.ifBlank { null }
-                        val summary = summarizeForReply(msg.text, attachmentName)
-                        bridge.setPendingReply(
-                            PendingReply(
-                                author = author,
-                                summary = summary.ifBlank { attachmentName ?: "message" },
-                                sourceText = msg.text,
-                                messageId = msg.messageId,
-                            ),
-                        )
-                        messageMenu = null
-                    },
+                    onReply = { replyTo(msg) },
                     onRetry = {
                         bridge.resend(msg.text)
                         messageMenu = null
@@ -1624,6 +1653,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                                 if (target >= 0) scope.launch { list.animateScrollToItem(target) }
                             },
                             onLongClick = { messageMenu = msg },
+                            onSwipeReply = { replyTo(msg) },
                         )
                     }
                 }
@@ -1673,8 +1703,10 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 value = composeField,
                 onValueChange = { next ->
                     // Apply synchronously first so the IME feedback loop never sees a stale value.
-                    composeField = next
-                    bridge.setCompose(next.text)
+                    // Gboard recommits a letter-leading word when Enter inserts a newline.
+                    val fixed = next.withoutImeEnterWordEcho(composeField)
+                    composeField = fixed
+                    bridge.setCompose(fixed.text)
                 },
                 onSend = { bridge.send() },
                 onToggleEmoji = {

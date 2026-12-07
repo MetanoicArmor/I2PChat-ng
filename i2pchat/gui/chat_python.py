@@ -47,6 +47,8 @@ from i2pchat.core.i2p_chat_core import (
     FileTransferInfo,
     I2PChatCore,
     ensure_valid_profile_name,
+    get_downloads_dir,
+    get_images_dir,
     get_profile_data_dir,
     get_profiles_dir,
     import_profile_dat_atomic,
@@ -88,6 +90,7 @@ from i2pchat.storage.chat_history import (
     list_history_file_paths,
     load_history,
     normalize_peer_addr,
+    purge_cached_media_text,
     save_history,
 )
 from i2pchat.storage.compose_drafts_store import (
@@ -2791,8 +2794,9 @@ class I2PChat(App):
                 return
 
             async def _send_many() -> None:
+                peer = self._current_target_peer()
                 for p in paths:
-                    await self.core.send_file(p)
+                    await self.core.send_file(p, peer_address=peer)
 
             self.run_worker(_send_many(), group="transfer")
 
@@ -2829,8 +2833,9 @@ class I2PChat(App):
                 return
 
             async def _send_pics() -> None:
+                peer = self._current_target_peer()
                 for p in paths:
-                    await self.core.send_image(p)
+                    await self.core.send_image(p, peer_address=peer)
 
             self.run_worker(_send_pics(), group="transfer")
 
@@ -2846,7 +2851,12 @@ class I2PChat(App):
             if lines is None:
                 return
             await self._send_image_me(lines)
-            self.run_worker(self.core.send_image_lines(lines), group="transfer")
+            self.run_worker(
+                self.core.send_image_lines(
+                    lines, peer_address=self._current_target_peer()
+                ),
+                group="transfer",
+            )
 
         elif cmd == "img-bw":
             if not args:
@@ -2860,7 +2870,12 @@ class I2PChat(App):
             if lines is None:
                 return
             await self._send_image_me(lines)
-            self.run_worker(self.core.send_image_lines(lines), group="transfer")
+            self.run_worker(
+                self.core.send_image_lines(
+                    lines, peer_address=self._current_target_peer()
+                ),
+                group="transfer",
+            )
 
         elif cmd == "history":
             if not args or args[0] == "show":
@@ -4743,31 +4758,55 @@ class TuiMediaScreen(ModalScreen[None]):
 
     def _refresh(self) -> None:
         self.query_one("#media_summary", Static).update(self.host._media_summary_text())
+        rows = self.host._media_transfer_rows(20)
+        snapshot = tuple(
+            (item.kind, item.filename, item.detail, item.timestamp, item.path, item.ref_id)
+            for item in rows
+        )
         table = self.table
-        # The table is rebuilt on a timer; keep the cursor on the same event.
-        selected = self._selected_item()
-        table.clear(columns=True)
-        table.cursor_type = "row"
-        table.zebra_stripes = True
-        table.add_columns("#", "When", "Kind", "File", "Detail")
-        self._rows = self.host._media_transfer_rows(20)
-        if not self._rows:
-            table.add_row("—", "—", "", "No recent transfers", "", key="empty")
-            table.disabled = True
-            self.query_one("#media_save_as", Button).disabled = True
-            return
-        table.disabled = False
-        for idx, item in enumerate(self._rows):
-            detail = f"{item.detail} · can be saved" if item.path else item.detail
-            ref_col = f"#{item.ref_id}" if item.ref_id is not None else "—"
-            table.add_row(
-                ref_col, item.timestamp, item.kind, item.filename, detail, key=str(idx)
-            )
-        if selected is not None:
-            for idx, item in enumerate(self._rows):
-                if item is selected:
-                    table.move_cursor(row=idx, animate=False)
-                    break
+        # The timer fires often. Rebuilding the table resets both scroll axes,
+        # so leave the widget alone while the rows are unchanged.
+        if snapshot != getattr(self, "_row_snapshot", None):
+            self._row_snapshot = snapshot
+            selected = self._selected_item()
+            scroll_x = table.scroll_x
+            scroll_y = table.scroll_y
+            table.clear(columns=True)
+            table.cursor_type = "row"
+            table.zebra_stripes = True
+            table.add_columns("#", "When", "Kind", "File", "Detail")
+            self._rows = rows
+            if not self._rows:
+                table.add_row("—", "—", "", "No recent transfers", "", key="empty")
+                table.disabled = True
+            else:
+                table.disabled = False
+                for idx, item in enumerate(self._rows):
+                    detail = f"{item.detail} · can be saved" if item.path else item.detail
+                    ref_col = f"#{item.ref_id}" if item.ref_id is not None else "—"
+                    table.add_row(
+                        ref_col, item.timestamp, item.kind, item.filename, detail, key=str(idx)
+                    )
+                if selected is not None:
+                    for idx, item in enumerate(self._rows):
+                        if (
+                            item.kind == selected.kind
+                            and item.filename == selected.filename
+                            and item.timestamp == selected.timestamp
+                            and item.path == selected.path
+                            and item.ref_id == selected.ref_id
+                        ):
+                            table.move_cursor(row=idx, animate=False)
+                            break
+
+            def _restore_scroll(
+                target: DataTable = table,
+                x: float = scroll_x,
+                y: float = scroll_y,
+            ) -> None:
+                target.scroll_to(x, y, animate=False, immediate=True)
+
+            self.call_after_refresh(_restore_scroll)
         self.query_one("#media_save_as", Button).disabled = self._save_source() is None
         has_peer = self.host._current_target_peer() is not None
         for button_id in (
@@ -4800,7 +4839,12 @@ class TuiMediaScreen(ModalScreen[None]):
             return
         self.host._record_transfer_event("file", path, "queued for sending")
         self.dismiss(None)
-        self.host.run_worker(self.host.core.send_file(path), group="transfer")
+        self.host.run_worker(
+            self.host.core.send_file(
+                path, peer_address=self.host._current_target_peer()
+            ),
+            group="transfer",
+        )
 
     def action_send_picture(self) -> None:
         path = self._require_path()
@@ -4808,7 +4852,12 @@ class TuiMediaScreen(ModalScreen[None]):
             return
         self.host._record_transfer_event("image", path, "queued for sending")
         self.dismiss(None)
-        self.host.run_worker(self.host.core.send_image(path), group="transfer")
+        self.host.run_worker(
+            self.host.core.send_image(
+                path, peer_address=self.host._current_target_peer()
+            ),
+            group="transfer",
+        )
 
     def action_send_ascii(self) -> None:
         path = self._require_path()
@@ -4822,7 +4871,10 @@ class TuiMediaScreen(ModalScreen[None]):
             await self.host._send_image_me(lines)
             self.host._record_transfer_event("ascii", path, "queued for sending")
             self.host.run_worker(
-                self.host.core.send_image_lines(lines), group="transfer"
+                self.host.core.send_image_lines(
+                    lines, peer_address=self.host._current_target_peer()
+                ),
+                group="transfer",
             )
 
         self.dismiss(None)
@@ -4840,7 +4892,10 @@ class TuiMediaScreen(ModalScreen[None]):
             await self.host._send_image_me(lines)
             self.host._record_transfer_event("bw", path, "queued for sending")
             self.host.run_worker(
-                self.host.core.send_image_lines(lines), group="transfer"
+                self.host.core.send_image_lines(
+                    lines, peer_address=self.host._current_target_peer()
+                ),
+                group="transfer",
             )
 
         self.dismiss(None)
@@ -5197,18 +5252,37 @@ class TuiHistoryScreen(ModalScreen[None]):
     def _handle_clear_confirmed(self, peer: str, confirmed: bool | None) -> None:
         if not confirmed:
             return
-        deleted = delete_history(
+        identity_key = self.host.core.get_identity_key_bytes()
+        texts = [entry.text for entry in self.host._history_entries]
+        if identity_key:
+            try:
+                loaded = load_history(
+                    self.host.core.get_profile_data_dir(),
+                    self.host.core.profile,
+                    peer,
+                    identity_key,
+                    app_data_root=self.host.core.get_profiles_dir(),
+                )
+                texts.extend(entry.text for entry in loaded)
+            except Exception:
+                pass
+        downloads = get_downloads_dir()
+        images = get_images_dir()
+        for text in texts:
+            purge_cached_media_text(text, downloads, images)
+        delete_history(
             self.host.core.get_profile_data_dir(),
             self.host.core.profile,
             peer,
             app_data_root=self.host.core.get_profiles_dir(),
         )
-        if deleted:
-            self.host._history_entries = []
-            self.host._history_dirty = False
-            self.host.post("success", f"History cleared for {peer}.")
-        else:
-            self.host.post("system", f"No saved history found for {peer}.")
+        self.host._history_entries = []
+        self.host._history_dirty = False
+        if normalize_peer_addr(peer) == normalize_peer_addr(
+            self.host._current_target_peer() or ""
+        ):
+            self.host.chat_log.clear()
+        self.host.post("success", f"History cleared for {peer}.")
         self._refresh()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

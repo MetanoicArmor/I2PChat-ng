@@ -3,6 +3,7 @@
     <string name="router_channel">I2P router</string>
     <string name="chat_channel">Chat session</string>
     <string name="messages_channel">Messages</string>
+    <string name="trust_channel">Trusted contacts</string>
     <string name="router_notification">I2PChat is connected to I2P. This uses battery while tunnels stay up.</string>
     <string name="chat_notification">Profile “%1$s” stays online to receive messages. Tap to open.</string>
 
@@ -362,7 +363,9 @@
     <string name="svc_config_failed">Router configuration failed</string>
 
     <!-- Notifications -->
-    <string name="notify_trust">Confirm the contact key: %1$s…</string>
+    <string name="notify_trust_title">Add contact to trusted</string>
+    <string name="notify_trust_changed_title">Contact key changed</string>
+    <string name="notify_trust">%1$s is asking to be added to trusted. Confirm the key before chatting.</string>
     <string name="notify_file">File received: %1$s</string>
     <string name="notify_image">Image received</string>
     <string name="transfer_sending_file">Sending file</string>

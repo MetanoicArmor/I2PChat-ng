@@ -108,6 +108,19 @@ class ChatListOrderTest {
     }
 
     @Test
+    fun messageNotificationId_matchesTheIdCancelUses() {
+        assertEquals("peer-a".hashCode(), messageNotificationId("peer-a"))
+        assertEquals("group-1".hashCode(), messageNotificationId("group-1"))
+    }
+
+    @Test
+    fun trustNotificationId_survivesOpeningTheChat() {
+        val peer = "example.b32.i2p"
+        assertEquals(peer.hashCode() xor 0x5a17, trustNotificationId(peer))
+        assertTrue(trustNotificationId(peer) != messageNotificationId(peer))
+    }
+
+    @Test
     fun sortConversations_pinnedThenMru() {
         val rows = listOf(
             ContactUi(addr = "u1", lastActivityTs = "2026-01-03T00:00:00Z"),

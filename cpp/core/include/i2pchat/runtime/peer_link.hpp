@@ -112,6 +112,12 @@ public:
     [[nodiscard]] session::ConnectionDirection direction() const noexcept {
         return config_.session.direction;
     }
+    /// File/image frames still waiting to be written. Keep this small so text
+    /// and pings are not stuck behind a whole file already handed to i2pd.
+    [[nodiscard]] std::size_t normal_outbox_depth() const noexcept {
+        return outbox_normal_.size();
+    }
+
     /// Steady-clock time of the last byte received, for staleness checks.
     [[nodiscard]] std::chrono::steady_clock::time_point last_seen() const noexcept {
         return last_seen_;
@@ -132,8 +138,9 @@ private:
     /// Applies the session's actions: writes, deliveries, teardown. Returns
     /// false once the link is finished.
     bool apply(const session::SessionActions& actions);
-    /// Queues a wire frame. `high_priority` frames (U text / S signals) drain
-    /// ahead of normal file/image chunks so chat stays responsive mid-transfer.
+    /// Queues a wire frame. `high_priority` frames (U text, S signals, P pings)
+    /// drain ahead of normal file/image chunks so chat and online status stay
+    /// alive mid-transfer.
     void enqueue(Bytes bytes, bool high_priority = false);
     void finish(std::string reason);
 

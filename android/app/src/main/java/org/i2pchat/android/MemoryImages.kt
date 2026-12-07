@@ -37,6 +37,12 @@ class MemoryImageStore(private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES
     @Synchronized
     fun contains(key: String): Boolean = items.containsKey(key)
 
+    /** Drops one picture. The key is the value [put] returned. */
+    @Synchronized
+    fun remove(key: String) {
+        items.remove(key)?.let { total -= it.size }
+    }
+
     /** Drops every picture received from `peer`, for a cleared history or a removed contact. */
     @Synchronized
     fun removePeer(peer: String) {

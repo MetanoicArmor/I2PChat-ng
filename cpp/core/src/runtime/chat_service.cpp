@@ -37,6 +37,96 @@ constexpr std::string_view kDeletedReplyAuthor = "[deleted]";
 constexpr std::string_view kDeletedReplyMarker = "Original message deleted";
 constexpr std::size_t kReplySummaryMax = 120;
 
+bool is_seal_id(std::string_view id) {
+    if (id.size() != 37 || id.rfind("seal_", 0) != 0) {
+        return false;
+    }
+    for (const char ch : id.substr(5)) {
+        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        if (!hex) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// True when `file` is strictly inside `root` after resolving `.` and symlinks.
+bool path_inside_directory(const std::filesystem::path& root, const std::filesystem::path& file) {
+    std::error_code error;
+    const std::filesystem::path canon_root = std::filesystem::weakly_canonical(root, error);
+    if (error || canon_root.empty()) {
+        return false;
+    }
+    error.clear();
+    const std::filesystem::path canon_file = std::filesystem::weakly_canonical(file, error);
+    if (error || canon_file.empty() || canon_file == canon_root) {
+        return false;
+    }
+    const std::string root_text = canon_root.string();
+    const std::string file_text = canon_file.string();
+    const std::string prefix = root_text + std::string(1, std::filesystem::path::preferred_separator);
+    return file_text.rfind(prefix, 0) == 0 || file_text.rfind(root_text + "/", 0) == 0;
+}
+
+std::string trim_copy(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() &&
+           (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n')) {
+        text.remove_suffix(1);
+    }
+    return std::string(text);
+}
+
+void remove_regular_file(const std::filesystem::path& path) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return;
+    }
+    std::filesystem::remove(path, error);
+}
+
+/// Delete a received file or picture named by a history row, and only when the
+/// path is inside the profile cache. The sender's original path is not.
+void purge_history_attachment(const storage::HistoryEntry& entry,
+                              const std::filesystem::path& downloads,
+                              const std::filesystem::path& images) {
+    const std::string& text = entry.text;
+    std::string_view body;
+    if (text.rfind("[file] ", 0) == 0) {
+        body = std::string_view(text).substr(7);
+    } else if (text.rfind("[image] ", 0) == 0) {
+        body = std::string_view(text).substr(8);
+    } else {
+        return;
+    }
+    const std::string rest = trim_copy(body);
+    if (rest.empty()) {
+        return;
+    }
+    if (text.rfind("[file] ", 0) == 0 && rest.find('/') == std::string::npos &&
+        rest.find('\\') == std::string::npos) {
+        const auto space = rest.find(' ');
+        if (space == std::string::npos) {
+            return;
+        }
+        const std::string id = rest.substr(0, space);
+        if (!is_seal_id(id)) {
+            return;
+        }
+        const std::filesystem::path bin = downloads / (id + ".bin");
+        if (path_inside_directory(downloads, bin)) {
+            remove_regular_file(bin);
+        }
+        return;
+    }
+    const std::filesystem::path candidate(rest);
+    if (path_inside_directory(downloads, candidate) || path_inside_directory(images, candidate)) {
+        remove_regular_file(candidate);
+    }
+}
+
 std::string summarize_for_reply(std::string_view text, std::string_view attachment_name) {
     std::string raw;
     if (!attachment_name.empty()) {
@@ -1628,6 +1718,10 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
 
     const transfer::Frame header = outgoing->header();
     target->link->send_text(header.type, header.body, msg_id);
+    // A few chunks in the app outbox, then wait until they are accepted by the
+    // socket. Text, ACKs and pings are high priority and leave before the next
+    // burst, instead of sitting behind the rest of the file inside i2pd.
+    constexpr std::size_t kFileOutboxWindow = 4;
     while (std::optional<transfer::Frame> next = outgoing->next()) {
         Peer* still = find_peer(peer_addr);
         if (still == nullptr || still->link == nullptr || still->link->closed()) {
@@ -1638,16 +1732,43 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
             emit_error("Connection dropped mid-transfer.");
             co_return false;
         }
+        while (!still->link->closed() &&
+               still->link->normal_outbox_depth() >= kFileOutboxWindow && !stopping_) {
+            asio::steady_timer pause(executor_);
+            pause.expires_after(std::chrono::milliseconds(5));
+            boost::system::error_code ignored;
+            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+            still = find_peer(peer_addr);
+            if (still == nullptr || still->link == nullptr || still->link->closed()) {
+                if (Peer* done = find_peer(peer_addr); done != nullptr) {
+                    done->file_send_inflight = false;
+                }
+                update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live",
+                                "connection dropped");
+                emit_error("Connection dropped mid-transfer.");
+                co_return false;
+            }
+        }
         still->link->send_text(next->type, next->body, next_msg_id());
         if (events_.on_transfer) {
             events_.on_transfer(peer_addr, outgoing->progress());
         }
-        // Yield so keepalives and incoming frames are not starved by a large
-        // file's chunk loop. PeerLink outbox serializes any concurrent send_text.
         asio::steady_timer breath(executor_);
         breath.expires_after(std::chrono::milliseconds(0));
         boost::system::error_code ignored;
         co_await breath.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+    }
+    if (Peer* tail = find_peer(peer_addr); tail != nullptr && tail->link != nullptr) {
+        while (!tail->link->closed() && tail->link->normal_outbox_depth() > 0 && !stopping_) {
+            asio::steady_timer pause(executor_);
+            pause.expires_after(std::chrono::milliseconds(5));
+            boost::system::error_code ignored;
+            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+            tail = find_peer(peer_addr);
+            if (tail == nullptr || tail->link == nullptr) {
+                break;
+            }
+        }
     }
     if (events_.on_transfer) {
         events_.on_transfer(peer_addr, outgoing->progress(transfer::Outcome::Completed));
@@ -1705,6 +1826,7 @@ asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem:
 
     const transfer::Frame header = outgoing->header();
     target->link->send_text(header.type, header.body, msg_id);
+    constexpr std::size_t kFileOutboxWindow = 4;
     while (std::optional<transfer::Frame> next = outgoing->next()) {
         Peer* still = find_peer(peer_addr);
         if (still == nullptr || still->link == nullptr || still->link->closed()) {
@@ -1714,11 +1836,39 @@ asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem:
             update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "connection dropped");
             co_return false;
         }
+        while (!still->link->closed() &&
+               still->link->normal_outbox_depth() >= kFileOutboxWindow && !stopping_) {
+            asio::steady_timer pause(executor_);
+            pause.expires_after(std::chrono::milliseconds(5));
+            boost::system::error_code ignored;
+            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+            still = find_peer(peer_addr);
+            if (still == nullptr || still->link == nullptr || still->link->closed()) {
+                if (Peer* done = find_peer(peer_addr); done != nullptr) {
+                    done->file_send_inflight = false;
+                }
+                update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live",
+                                "connection dropped");
+                co_return false;
+            }
+        }
         still->link->send_text(next->type, next->body, next_msg_id());
         asio::steady_timer breath(executor_);
         breath.expires_after(std::chrono::milliseconds(0));
         boost::system::error_code ignored;
         co_await breath.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+    }
+    if (Peer* tail = find_peer(peer_addr); tail != nullptr && tail->link != nullptr) {
+        while (!tail->link->closed() && tail->link->normal_outbox_depth() > 0 && !stopping_) {
+            asio::steady_timer pause(executor_);
+            pause.expires_after(std::chrono::milliseconds(5));
+            boost::system::error_code ignored;
+            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+            tail = find_peer(peer_addr);
+            if (tail == nullptr || tail->link == nullptr) {
+                break;
+            }
+        }
     }
     if (events_.on_transfer) {
         events_.on_transfer(peer_addr, outgoing->progress(transfer::Outcome::Completed));
@@ -1771,19 +1921,17 @@ bool ChatService::unseal_download(const std::filesystem::path& src,
         return false;
     }
     std::error_code error;
-    const std::filesystem::path root = std::filesystem::weakly_canonical(config_.downloads_dir, error);
+    if (!path_inside_directory(config_.downloads_dir, src) ||
+        !std::filesystem::is_regular_file(src, error)) {
+        return false;
+    }
+    const std::filesystem::path root =
+        std::filesystem::weakly_canonical(config_.downloads_dir, error);
     if (error || root.empty()) {
         return false;
     }
     const std::filesystem::path file = std::filesystem::weakly_canonical(src, error);
-    if (error || !std::filesystem::is_regular_file(file, error)) {
-        return false;
-    }
-    const std::string root_text = root.string();
-    const std::string file_text = file.string();
-    const std::string prefix = root_text + std::string(1, std::filesystem::path::preferred_separator);
-    const bool inside = file_text.rfind(prefix, 0) == 0 || file_text.rfind(root_text + "/", 0) == 0;
-    if (!inside) {
+    if (error) {
         return false;
     }
     // Do not decrypt back into the sealed cache: that would leave plaintext
@@ -1792,6 +1940,8 @@ bool ChatService::unseal_download(const std::filesystem::path& src,
     if (error) {
         return false;
     }
+    const std::string root_text = root.string();
+    const std::string prefix = root_text + std::string(1, std::filesystem::path::preferred_separator);
     const std::string out_text = out.lexically_normal().string();
     if (out_text.rfind(prefix, 0) == 0 || out_text.rfind(root_text + "/", 0) == 0) {
         return false;
@@ -2119,6 +2269,36 @@ std::vector<storage::HistoryEntry> ChatService::history(std::string_view peer) c
     return storage::load_history(paths_, addr, ByteView(identity_.identity_key));
 }
 
+void ChatService::clear_history(std::string_view peer) {
+    const std::string want = storage::history_peer_key(peer);
+    std::vector<storage::HistoryEntry> entries;
+    std::vector<std::string> drop_keys;
+    for (const auto& [key, rows] : history_) {
+        if (storage::history_peer_key(key) != want) {
+            continue;
+        }
+        entries.insert(entries.end(), rows.begin(), rows.end());
+        drop_keys.push_back(key);
+    }
+    if (entries.empty()) {
+        entries = storage::load_history(paths_, peer, ByteView(identity_.identity_key));
+    }
+    for (const storage::HistoryEntry& entry : entries) {
+        purge_history_attachment(entry, config_.downloads_dir, config_.images_dir);
+    }
+    for (const std::string& key : drop_keys) {
+        history_.erase(key);
+    }
+    if (config_.profile != kTransientProfile) {
+        storage::delete_history(paths_, peer);
+        for (const std::string& key : drop_keys) {
+            if (key != peer) {
+                storage::delete_history(paths_, key);
+            }
+        }
+    }
+}
+
 bool ChatService::delete_history_entry(std::string_view peer, std::string_view message_id,
                                        std::string_view kind, std::string_view ts,
                                        std::string_view text) {
@@ -2149,6 +2329,7 @@ bool ChatService::delete_history_entry(std::string_view peer, std::string_view m
     if (target == entries.end()) {
         return false;
     }
+    purge_history_attachment(*target, config_.downloads_dir, config_.images_dir);
     const std::string deleted_text = target->text;
     entries.erase(target);
     scrub_replies_to_deleted(entries, deleted_text);

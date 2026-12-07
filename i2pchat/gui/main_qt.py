@@ -69,6 +69,7 @@ from i2pchat.presentation.reply_format import (
     ReplyQuoteLayout,
     format_reply_quote,
     is_deleted_reply_quote,
+    scrub_reply_text_if_matches,
     split_reply_quote,
     summarize_for_reply,
 )
@@ -101,6 +102,7 @@ from i2pchat.storage.chat_history import (
     apply_history_retention,
     delete_history,
     list_history_file_paths,
+    purge_cached_media_text,
     load_history,
     normalize_peer_addr,
     save_history,
@@ -2662,6 +2664,7 @@ class ChatListView(QtWidgets.QListView):
     replyRequested = QtCore.pyqtSignal(object)  # PendingReply for compose quote bar
     quoteJumpRequested = QtCore.pyqtSignal(int, str)  # row of reply, quoted original text
     retryRequested = QtCore.pyqtSignal(int)
+    deleteMessageRequested = QtCore.pyqtSignal(int)
 
     _EDGE_FADE_PX = 44
 
@@ -2935,6 +2938,12 @@ class ChatListView(QtWidgets.QListView):
                     lambda r=index.row(): self.retryRequested.emit(r),
                     tool_tip=menu_tt.TT_RETRY,
                 )
+
+        self._context_popup.add_action(
+            "Delete message",
+            lambda r=index.row(): self.deleteMessageRequested.emit(r),
+            tool_tip="Remove this message and its cached file",
+        )
 
         detail = (item.delivery_hint or item.delivery_reason or "").strip()
         if detail:
@@ -8243,6 +8252,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self.chat_view.reply_author_resolver = self._reply_author_for_item
         self.chat_view.quoteJumpRequested.connect(self._on_quote_jump_requested)
         self.chat_view.retryRequested.connect(self._on_retry_requested)
+        self.chat_view.deleteMessageRequested.connect(self._on_delete_message_clicked)
 
         self._router_settings: RouterSettings = load_router_settings()
         self._bundled_router_manager: Optional[BundledI2pdManager] = None
@@ -14359,6 +14369,27 @@ class ChatWindow(QtWidgets.QMainWindow):
             self.handle_system("Chat history saving disabled.")
         self._sync_chat_search_header_with_history()
 
+    def _purge_cached_path(self, path: Optional[str]) -> None:
+        if not path:
+            return
+        downloads = get_downloads_dir()
+        images = get_images_dir()
+        if not (
+            _is_path_within_directory(path, downloads)
+            or _is_path_within_directory(path, images)
+        ):
+            return
+        try:
+            os.remove(path)
+        except OSError:
+            logger.warning("Failed to delete cached file %s", path)
+
+    def _purge_history_texts(self, texts: list[str]) -> None:
+        downloads = get_downloads_dir()
+        images = get_images_dir()
+        for text in texts:
+            purge_cached_media_text(text, downloads, images)
+
     @QtCore.pyqtSlot()
     def _on_clear_history_clicked(self) -> None:
         peer = (
@@ -14369,21 +14400,106 @@ class ChatWindow(QtWidgets.QMainWindow):
         if not peer:
             self.handle_system("No peer to clear history for.")
             return
-        deleted = delete_history(
+        if self._active_group_id:
+            self.handle_system("Group history is kept with the group.")
+            return
+        identity_key = self.core.get_identity_key_bytes()
+        texts = [entry.text for entry in self._history_entries]
+        if identity_key:
+            try:
+                loaded = load_history(
+                    self.core.get_profile_data_dir(),
+                    self.core.profile,
+                    peer,
+                    identity_key,
+                    app_data_root=self.core.get_profiles_dir(),
+                )
+                texts.extend(entry.text for entry in loaded)
+            except Exception:
+                logger.warning("Could not read history before clearing", exc_info=True)
+        for row in range(self.chat_model.rowCount()):
+            item = self.chat_model.item_at(row)
+            if item is None:
+                continue
+            texts.append(item.text or "")
+            self._purge_cached_path(item.image_path)
+            self._purge_cached_path(item.saved_file_path)
+        self._purge_history_texts(texts)
+        delete_history(
             self.core.get_profile_data_dir(),
             self.core.profile,
             peer,
             app_data_root=self.core.get_profiles_dir(),
         )
-        if deleted:
-            if normalize_peer_addr(peer) == normalize_peer_addr(
-                self._history_loaded_for_peer or ""
-            ):
-                self._history_entries = []
-                self._history_dirty = False
-            self.handle_system("History cleared for this peer.")
-        else:
-            self.handle_system("No saved history found for this peer.")
+        self._history_entries = []
+        self._history_dirty = False
+        self._history_loaded_for_peer = normalize_peer_addr(peer)
+        self._clear_chat_model_items()
+        self.handle_system("History cleared for this peer.")
+
+    @QtCore.pyqtSlot(int)
+    def _on_delete_message_clicked(self, row: int) -> None:
+        if self._active_group_id:
+            return
+        item = self.chat_model.item_at(row)
+        if item is None:
+            return
+        deleted_text = item.text or ""
+        attachment = (item.file_name or "").strip() or os.path.basename(
+            item.image_path or item.saved_file_path or ""
+        )
+        self._purge_cached_path(item.image_path)
+        self._purge_cached_path(item.saved_file_path)
+        self._purge_history_texts([deleted_text])
+        self._drop_history_entry_for_item(item)
+        self._scrub_quotes_of_deleted(deleted_text, attachment or None)
+        self.chat_model.remove_item(row)
+        peer = self._history_loaded_for_peer or self._current_history_peer()
+        if not self._history_entries and peer:
+            delete_history(
+                self.core.get_profile_data_dir(),
+                self.core.profile,
+                peer,
+                app_data_root=self.core.get_profiles_dir(),
+            )
+            self._history_dirty = False
+        elif self._history_enabled:
+            self._history_dirty = True
+            self._save_history_if_needed()
+
+    def _drop_history_entry_for_item(self, item: ChatItem) -> None:
+        mid = (item.message_id or "").strip()
+        path = item.saved_file_path or item.image_path or ""
+        for idx in range(len(self._history_entries) - 1, -1, -1):
+            entry = self._history_entries[idx]
+            matched = (mid and entry.message_id == mid) or (
+                path and path in (entry.text or "")
+            ) or (
+                not mid
+                and not path
+                and entry.text == item.text
+                and entry.kind in ("me", "peer", item.kind)
+            )
+            if matched:
+                del self._history_entries[idx]
+                return
+
+    def _scrub_quotes_of_deleted(self, deleted_text: str, attachment: Optional[str]) -> None:
+        for idx, entry in enumerate(self._history_entries):
+            scrubbed = scrub_reply_text_if_matches(
+                entry.text, deleted_text, attachment_name=attachment
+            )
+            if scrubbed is not None:
+                self._history_entries[idx] = replace(entry, text=scrubbed)
+        for row in range(self.chat_model.rowCount()):
+            shown = self.chat_model.item_at(row)
+            if shown is None:
+                continue
+            scrubbed = scrub_reply_text_if_matches(
+                shown.text or "", deleted_text, attachment_name=attachment
+            )
+            if scrubbed is not None:
+                self.chat_model.update_item(row, replace(shown, text=scrubbed))
 
     def _show_blindbox_diagnostics(self) -> None:
         dlg = QtWidgets.QDialog(self)

@@ -94,6 +94,18 @@ fun shouldBumpUnread(
     appInForeground,
 )
 
+/**
+ * Status-bar id for one conversation. Message notifications replace each
+ * other under this id, and opening the chat cancels the same id.
+ */
+fun messageNotificationId(conversationId: String): Int = conversationId.hashCode()
+
+/**
+ * Status-bar id for an unanswered trust prompt. Distinct from
+ * [messageNotificationId], so opening the chat does not clear it.
+ */
+fun trustNotificationId(conversationId: String): Int = conversationId.hashCode() xor 0x5a17
+
 /** True when a system notification should be posted for an incoming message. */
 fun shouldNotifyMessage(
     conversationId: String,
@@ -431,6 +443,10 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
 
     private val processLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
+            val visible = _state.value
+            if (visible.conversationVisible && visible.selectedId.isNotBlank()) {
+                dismissConversationNotifications(visible.selectedId)
+            }
             _state.update { state ->
                 val clearId = state.selectedId
                 val clearUnread = state.conversationVisible && clearId.isNotBlank()
@@ -456,6 +472,12 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
 
         override fun onStop(owner: LifecycleOwner) {
             _state.update { it.copy(appInForeground = false) }
+            // A prompt posted while the activity was open is easy for the
+            // system to hide. Leaving the app puts it back in the shade.
+            val pending = _state.value.tofu
+            if (pending != null) {
+                NotificationHelper.notifyTrustPrompt(getApplication(), pending.peer, pending.kind)
+            }
         }
     }
 
@@ -487,6 +509,10 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                 }
             }
         }
+    }
+
+    private fun dismissConversationNotifications(id: String) {
+        NotificationHelper.cancelMessage(getApplication(), id)
     }
 
     private fun notificationsMutedFor(id: String, group: Boolean): Boolean {
@@ -674,8 +700,20 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         _state.update { it.copy(uiPrefs = prefs) }
     }
 
+    /** Last seen POST_NOTIFICATIONS grant. Null until the first check. */
+    private var notificationsGrantedSeen: Boolean? = null
+
     /** Sync notification + battery-exemption status into [UiPrefs] for Settings. */
     fun refreshBackgroundAccess() {
+        val granted = BackgroundAccess.notificationsGranted(getApplication())
+        val previousGrant = notificationsGrantedSeen
+        notificationsGrantedSeen = granted
+        if (granted && previousGrant == false) {
+            val pending = _state.value.tofu
+            if (pending != null) {
+                NotificationHelper.notifyTrustPrompt(getApplication(), pending.peer, pending.kind)
+            }
+        }
         val allowed = BackgroundAccess.status(getApplication()).allowed
         val current = _state.value.uiPrefs
         if (current.backgroundAllowed == allowed) return
@@ -1323,6 +1361,8 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     }
 
     fun setConversationVisible(visible: Boolean) {
+        val openId = _state.value.selectedId
+        if (visible && openId.isNotBlank()) dismissConversationNotifications(openId)
         _state.update { state ->
             val clearId = state.selectedId
             if (!visible) {
@@ -1341,6 +1381,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     }
 
     fun selectConversation(id: String, group: Boolean) {
+        if (id.isNotBlank()) dismissConversationNotifications(id)
         persistDraft(_state.value.selectedId, _state.value.compose)
         val draft = _state.value.drafts[id].orEmpty()
         val alreadySaved = group || id.isBlank() || _state.value.contacts.any { it.addr == id }
@@ -1377,6 +1418,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                     }
                 } else if (canonical.isNotBlank() && canonical != id) {
                     onMain {
+                        if (_state.value.selectedId == id) dismissConversationNotifications(canonical)
                         _state.update { state ->
                             if (state.selectedId != id) {
                                 state
@@ -1594,6 +1636,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     fun answerTofu(accept: Boolean) {
         val prompt = _state.value.tofu ?: return
         _state.update { it.copy(tofu = null) }
+        NotificationHelper.cancelTrust(getApplication(), prompt.peer)
         viewModelScope.launch(Dispatchers.IO) {
             NativeEngine.nativeTrustRespond(prompt.peer, prompt.newKey, accept)
             if (accept) {
@@ -1687,10 +1730,13 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     }
 
     fun clearHistory(addr: String) {
+        if (_state.value.selectedId == addr) {
+            _state.update { it.copy(messages = emptyList()) }
+        }
         viewModelScope.launch(Dispatchers.IO) {
+            deleteSealedCache(SealedFiles.takePeer(addr))
             NativeEngine.nativeClearHistory(addr)
             MemoryImages.removePeer(addr)
-            SealedFiles.removePeer(addr)
             loadHistory()
         }
     }
@@ -1710,10 +1756,33 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             s.copy(messages = remaining)
         }
         viewModelScope.launch(Dispatchers.IO) {
+            deleteCachedPath(msg.filePath)
+            deleteCachedPath(msg.imagePath)
+            if (msg.memoryImage.isNotBlank()) MemoryImages.remove(msg.memoryImage)
+            if (msg.sealedFile.isNotBlank()) {
+                SealedFiles.take(peer, msg.sealedFile)?.let { deleteSealedCache(listOf(it)) }
+            }
             // Native delete also scrubs quoting replies in the persisted history.
             NativeEngine.nativeDeleteMessage(peer, msg.messageId, msg.kind, msg.ts, msg.text)
             loadHistory()
             refreshSnapshot()
+        }
+    }
+
+    private fun deleteSealedCache(entries: List<SealedFileStore.Entry>) {
+        entries.forEach { deleteCachedPath(it.path) }
+    }
+
+    /** Deletes a file only when it sits directly in a media directory this profile uses. */
+    private fun deleteCachedPath(path: String) {
+        if (path.isBlank()) return
+        val file = File(path)
+        val real = runCatching { file.canonicalFile }.getOrNull() ?: return
+        if (!real.isFile) return
+        val parent = runCatching { real.parentFile?.canonicalFile }.getOrNull() ?: return
+        val allowed = mediaRoots(image = true) + mediaRoots(image = false)
+        if (allowed.any { dir -> runCatching { dir.canonicalFile }.getOrNull() == parent }) {
+            real.delete()
         }
     }
 
@@ -2685,7 +2754,10 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         // The handshake was refused without blocking the engine; answering
         // pins the key and reconnects.
         _state.update { it.copy(tofu = TofuPrompt(kind, peer, newKey, oldKey)) }
-        NotificationHelper.notifyTrustPrompt(getApplication(), peer)
+        // Not a chat message: still alert when this conversation is open and
+        // when its message notifications are muted. The shade entry stays
+        // until Accept or Reject.
+        NotificationHelper.notifyTrustPrompt(getApplication(), peer, kind)
         appendNotice("trust.prompt", NoticeUi.LEVEL_USER, peer)
     }
 

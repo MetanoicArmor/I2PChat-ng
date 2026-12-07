@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -53,11 +56,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.i2pchat.android.stripImeEnterWordEcho
 import org.i2pchat.android.ChatImageThumb
 import org.i2pchat.android.MediaKind
 import org.i2pchat.android.MessageUi
@@ -67,6 +74,7 @@ import org.i2pchat.android.ReplyQuoteParts
 import org.i2pchat.android.TransferProgressUi
 import org.i2pchat.android.splitReplyQuote
 import org.i2pchat.android.summarizeForReply
+import kotlin.math.roundToInt
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -82,6 +90,7 @@ fun KeetMessageBubble(
     resolveSealed: (String, (String) -> Unit) -> Unit = { _, done -> done("") },
     onQuoteClick: (ReplyQuoteParts) -> Unit = {},
     onLongClick: () -> Unit,
+    onSwipeReply: () -> Unit = {},
 ) {
     val shape = RoundedCornerShape(
         topStart = 18.dp,
@@ -101,8 +110,47 @@ fun KeetMessageBubble(
     }
     val attachment = msg.attachment
     val fileLabel = attachment?.displayName.orEmpty().ifBlank { msg.fileCaption }
+    val canSwipe = msg.text.isNotBlank() || attachment != null || msg.fileCaption.isNotBlank()
+    var swipeX by remember(msg.messageId, msg.ts, msg.text) { mutableFloatStateOf(0f) }
+    val swipeThreshold = with(LocalDensity.current) { 72.dp.toPx() }
+    Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        if (swipeX < 0f) {
+            Icon(
+                Icons.AutoMirrored.Filled.Reply,
+                contentDescription = stringResource(R.string.menu_reply),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(swipeX.roundToInt(), 0) }
+            .pointerInput(canSwipe, swipeThreshold) {
+                if (!canSwipe) return@pointerInput
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var total = 0f
+                    var dragging = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            val reply = dragging && total <= -swipeThreshold
+                            swipeX = 0f
+                            if (reply) onSwipeReply()
+                            break
+                        }
+                        total += change.positionChange().x
+                        if (!dragging && total < -slop) dragging = true
+                        if (dragging) {
+                            change.consume()
+                            swipeX = total.coerceIn(-swipeThreshold * 1.3f, 0f)
+                        }
+                    }
+                }
+            },
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
     ) {
         Column(
@@ -219,6 +267,7 @@ fun KeetMessageBubble(
             }
         }
     }
+    }
 }
 
 /** A reply's quoted lines behind a vertical bar, with the `@author` line on top. */
@@ -271,6 +320,13 @@ private fun ReplyQuoteBlock(
             )
         }
     }
+}
+
+/** Drop a Gboard Enter echo that repeats the last word on the new line. */
+fun TextFieldValue.withoutImeEnterWordEcho(previous: TextFieldValue): TextFieldValue {
+    val fixed = stripImeEnterWordEcho(previous.text, text)
+    if (fixed == text) return this
+    return copy(text = fixed, selection = TextRange(fixed.length), composition = null)
 }
 
 /** Insert [chunk] at the caret (or replace the selection) and leave the caret after it. */

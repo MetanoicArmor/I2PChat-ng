@@ -67,7 +67,7 @@ def test_channel_desync_and_integrity_errors_are_localized(monkeypatch):
         "Secure channel out of sync (peer abcd…) (seq got 5, expected 4)"
     )
     assert desync.code == "peer.channel_desync"
-    assert desync.level == LEVEL_USER
+    assert desync.level == LEVEL_VERBOSE
     assert desync.severity == SEVERITY_WARNING
     rendered = render_notice(desync)
     assert "Reconnecting automatically" in rendered
