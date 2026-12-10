@@ -1,8 +1,8 @@
 cask "i2pchat" do
-  version "1.7.2"
+  version "1.8.0"
 
   on_arm do
-    sha256 "12826faaf2eed60710ab28cd1f600ba2cf32d2dfe0bdd54598cf1fc1833ec2b9"
+    sha256 "228b8fb0be8f4de8b152b7e69b99c2faa5f48f0a8d079bca719ef18ad2d42439"
 
     url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-arm64-v#{version}.zip"
 
@@ -10,7 +10,7 @@ cask "i2pchat" do
     app "I2PChat-macOS-arm64-bundle/I2PChat.app"
   end
   on_intel do
-    sha256 "88371f7b3426ed70d3833edd6cf2272b7f171033a8f57bc729817180587b5faf"
+    sha256 "dbe395738a233672210cc0170132a52da9d2bd605019a3ff7c332fa9f48eaaf4"
 
     url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-x64-v#{version}.zip"
 
