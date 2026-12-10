@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copy libopus (and optional libvpx) into vendor/codecs/<plat> for PyInstaller.
+# Optional: copy a system libvpx (and libopus, if present) into vendor/codecs/<plat>.
+# Release builds compile libopus with scripts/stage_bundled_opus.py instead.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"

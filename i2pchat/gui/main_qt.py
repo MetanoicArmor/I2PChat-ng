@@ -7787,9 +7787,11 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._voice_timer = QtCore.QTimer(self)
         self._voice_timer.setInterval(250)
         self._voice_timer.timeout.connect(self._refresh_voice_button_label)
-        self.voice_button = QtWidgets.QPushButton("🎤", self)
+        self.voice_button = QtWidgets.QPushButton("", self)
+        self.voice_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.voice_button.setToolTip(tr("menu.voice_message"))
         self.voice_button.setEnabled(False)
+        self._apply_voice_button_icon()
 
         _compose_min_h = _compose_bar_input_height_px(self.input_edit, lines=1)
         self.input_edit.setMinimumHeight(_compose_min_h)
@@ -7808,6 +7810,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             QtWidgets.QSizePolicy.Policy.Expanding,
         )
         self.voice_button.setMinimumHeight(_compose_min_h)
+        self.voice_button.setMinimumWidth(_compose_min_h)
         self.voice_button.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Minimum,
             QtWidgets.QSizePolicy.Policy.Expanding,
@@ -12779,6 +12782,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self.video_call_button.setIconSize(size)
         self.video_call_button.setText("")
         self.video_call_button.setToolTip(tr("call.video"))
+        self._apply_voice_button_icon()
 
     def _update_theme_switch_label(self) -> None:
         _next_pref = _theme_switch_target_preference(self.theme_id)
@@ -15477,13 +15481,21 @@ class ChatWindow(QtWidgets.QMainWindow):
             return
         self._send_local_paths(paths, as_image=False)
 
+    def _apply_voice_button_icon(self) -> None:
+        if not hasattr(self, "voice_button"):
+            return
+        icon_px = 22
+        self.voice_button.setIcon(self._tinted_gui_icon("microphone.png", icon_px=icon_px))
+        self.voice_button.setIconSize(QtCore.QSize(icon_px, icon_px))
+
     def _refresh_voice_button_label(self) -> None:
+        self._apply_voice_button_icon()
         if self._voice_recorder.active:
             sec = int(self._voice_recorder.elapsed_sec())
             self.voice_button.setText(f"■ {sec}s")
             self.voice_button.setEnabled(True)
         else:
-            self.voice_button.setText("🎤")
+            self.voice_button.setText("")
             self._refresh_send_controls()
 
     @QtCore.pyqtSlot()

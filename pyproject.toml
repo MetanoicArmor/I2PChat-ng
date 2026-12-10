@@ -17,6 +17,7 @@ dependencies = [
     "qasync",
     "Pillow>=13.0.0",
     "pynacl",
+    "opuslib",
     "keyring",
     "cryptography>=50.0.0; sys_platform == 'linux'",
     "pywin32-ctypes; sys_platform == 'win32'",
@@ -33,9 +34,9 @@ build = [
     "setuptools>=84.1.0",
 ]
 dev = ["pytest"]
-# Soft call-media deps: require native libopus / FFmpeg+libvpx on the builder.
+# Optional VP8 via PyAV. Opus itself is a normal dependency; native libopus
+# is built into desktop bundles by scripts/stage_bundled_opus.py.
 call-media = [
-    "opuslib",
     "av",
 ]
 

@@ -99,9 +99,9 @@ PY
 echo "==> Проверяю синтаксис пакетов и вспомогательных скриптов"
 "${PYTHON_CMD}" -m compileall i2pchat scripts make_icon.py
 
-echo "==> Staging call codec dylibs (libopus/libvpx) if present"
-bash "$(pwd)/scripts/stage_call_codecs.sh" || true
-"${PYTHON_CMD}" -m pip install -q opuslib av 2>/dev/null || true
+echo "==> Building bundled libopus"
+"${PYTHON_CMD}" scripts/stage_bundled_opus.py
+"${PYTHON_CMD}" -m pip install -q av 2>/dev/null || true
 
 echo "==> Собираю GUI (PyInstaller I2PChat.spec)"
 rm -rf "dist/${APP_NAME}" "build/${APP_NAME}"

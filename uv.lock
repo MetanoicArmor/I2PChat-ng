@@ -153,6 +153,7 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography", marker = "sys_platform == 'linux'" },
     { name = "keyring" },
+    { name = "opuslib" },
     { name = "pillow" },
     { name = "pynacl" },
     { name = "pyperclip" },
@@ -171,7 +172,6 @@ build = [
 ]
 call-media = [
     { name = "av" },
-    { name = "opuslib" },
 ]
 dev = [
     { name = "pytest" },
@@ -181,6 +181,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", marker = "sys_platform == 'linux'", specifier = ">=50.0.0" },
     { name = "keyring" },
+    { name = "opuslib" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pynacl" },
     { name = "pyperclip" },
@@ -197,10 +198,7 @@ build = [
     { name = "pyinstaller" },
     { name = "setuptools", specifier = ">=84.1.0" },
 ]
-call-media = [
-    { name = "av" },
-    { name = "opuslib" },
-]
+call-media = [{ name = "av" }]
 dev = [{ name = "pytest" }]
 
 [[package]]

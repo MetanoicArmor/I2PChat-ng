@@ -1,12 +1,12 @@
 # Bundled call codecs (libopus / libvpx)
 
-Native libraries for desktop call audio (Opus) and optional VP8 encode via system FFmpeg/PyAV.
-
-Populate a platform folder with:
+Desktop builds compile pinned libopus into the platform folder and ship it inside the app:
 
 ```bash
-./scripts/stage_call_codecs.sh
+python3 scripts/stage_bundled_opus.py
 ```
+
+`build-macos.sh`, `build-linux.sh`, and `build-windows.ps1` run that before PyInstaller. The binaries are not committed.
 
 Expected layout:
 
@@ -14,9 +14,6 @@ Expected layout:
 - `linux-x86_64/`, `linux-aarch64/` — `libopus.so*`, optional `libvpx.so*`
 - `win-x64/` — `opus.dll` / `libopus-0.dll`
 
-Python packages (soft deps, not required for install):
+`opuslib` is a normal Python dependency. Optional `av` (PyAV) is only for VP8. Android voice notes use the platform Opus encoder and do not use these files.
 
-- `opuslib` — wraps libopus
-- `av` (PyAV) — VP8 encode/decode when FFmpeg was built with libvpx
-
-Without these libraries the client falls back to PCM16 audio and JPEG video.
+Without libopus, call audio falls back to PCM16. Voice messages need the bundled library.

@@ -105,6 +105,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
+            build-essential \
             wget desktop-file-utils file patchelf \
             libfuse2 \
             libgl1-mesa-glx libegl1-mesa \
@@ -258,6 +259,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
+            build-essential \
             wget desktop-file-utils file patchelf \
             libfuse2 \
             libgl1-mesa-glx libegl1-mesa \

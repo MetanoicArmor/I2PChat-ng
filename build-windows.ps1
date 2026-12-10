@@ -222,6 +222,9 @@ Invoke-NativeChecked $PythonExe @("-c", "import nacl; from nacl.secret import Se
 Write-Host "==> Syntax check (packages + helper scripts, same scope as Linux/macOS build)"
 Invoke-NativeChecked $PythonExe @("-m", "compileall", "i2pchat", "scripts", "make_icon.py")
 
+Write-Host "==> Building bundled libopus"
+Invoke-NativeChecked $PythonExe @("scripts/stage_bundled_opus.py")
+
 Write-Host "==> Build GUI I2PChat.exe using spec file"
 Stop-I2PChatProcessesLockingDist
 Remove-PathWithRetry -Path "dist\I2PChat"
