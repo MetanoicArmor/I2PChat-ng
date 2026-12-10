@@ -13153,8 +13153,20 @@ class I2PChatCore:
                                         self._record_ack_drop("invalid_format", "FILE_ACK parse id failed")
                                 else:
                                     self._record_ack_drop("invalid_format", "FILE_ACK missing id")
-                                if ack_valid and self.on_file_delivered:
-                                    self.on_file_delivered(ack_filename)
+                                if ack_valid:
+                                    if self.on_file_delivered:
+                                        self.on_file_delivered(ack_filename)
+                                    try:
+                                        ack_mid = int(parts[1].strip()) if len(parts) > 1 else 0
+                                    except Exception:
+                                        ack_mid = 0
+                                    if ack_mid > 0:
+                                        self._emit_outbound_delivery_update(
+                                            str(ack_mid),
+                                            delivery_state=DELIVERY_STATE_DELIVERED,
+                                            delivery_hint="Peer confirmed file delivery.",
+                                            delivery_reason="file-ack",
+                                        )
                             except Exception:
                                 self._record_ack_drop("invalid_format", "FILE_ACK parse failed")
                         elif signal_payload.startswith("CALL_"):

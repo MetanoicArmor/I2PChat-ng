@@ -214,9 +214,10 @@ class OutboundFileOrchestrator:
                     continue
                 item.state = QueueItemState.AWAITING_ACK
                 self.notify()
+                ok = False
                 if item.message_id:
                     ok = await self._wait_ack(item.message_id)
-                else:
+                if not ok:
                     ok = await self._wait_name_ack(item.display_name)
                 if not ok:
                     item.state = QueueItemState.FAILED

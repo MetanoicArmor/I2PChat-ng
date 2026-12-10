@@ -1409,9 +1409,15 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
             session.cancel()
             return@finishVoice
         }
+        val heard = session.pollAmplitude()
         val file = session.stop()
         if (file == null) {
-            Toast.makeText(context, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
+            val message = if (heard < VoiceMessageRecorder.MIN_PEAK_AMPLITUDE) {
+                R.string.voice_silent
+            } else {
+                R.string.voice_record_failed
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         } else {
             bridge.sendVoiceMessage(file)
         }
@@ -1420,6 +1426,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
         while (voiceRecording) {
             delay(200)
             voiceElapsedMs += 200
+            voiceSession?.pollAmplitude()
         }
     }
     LaunchedEffect(inlineAudio.failed) {

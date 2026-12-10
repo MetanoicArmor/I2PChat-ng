@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import random
 import struct
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,105 @@ VOICE_FRAME_MS = 20
 VOICE_SAMPLES_PER_FRAME = VOICE_SAMPLE_RATE * VOICE_FRAME_MS // 1000
 VOICE_BITRATE_BPS = 24_000
 VOICE_MAX_DURATION_SEC = 180.0
+VOICE_MIN_OUTPUT_BYTES = 800
+
+
+class VoicePcmAdapter:
+    """Turn a microphone chunk into 16 kHz mono little-endian PCM for Opus."""
+
+    def __init__(self, sample_rate: int, channels: int, sample_format: str) -> None:
+        self.sample_rate = int(sample_rate)
+        self.channels = int(channels)
+        fmt = (sample_format or "").strip().lower()
+        if fmt not in {"int16", "int32", "uint8", "float"}:
+            raise ValueError(f"unsupported pcm format: {sample_format}")
+        if self.sample_rate < 8000 or self.channels < 1:
+            raise ValueError("unsupported pcm layout")
+        self.sample_format = fmt
+        self._pending = bytearray()
+        self._src: list[float] = []
+        self._pos = 0.0
+        self.captured_bytes = 0
+
+    @property
+    def bytes_per_sample(self) -> int:
+        return {"uint8": 1, "int16": 2, "int32": 4, "float": 4}[self.sample_format]
+
+    @property
+    def passthrough(self) -> bool:
+        return (
+            self.sample_rate == VOICE_SAMPLE_RATE
+            and self.channels == 1
+            and self.sample_format == "int16"
+            and sys.byteorder == "little"
+        )
+
+    def push(self, data: bytes) -> bytes:
+        if not data:
+            return b""
+        self.captured_bytes += len(data)
+        if self.passthrough:
+            return data
+        self._pending.extend(data)
+        frame = self.bytes_per_sample * self.channels
+        count = len(self._pending) // frame
+        if count <= 0:
+            return b""
+        raw = bytes(self._pending[: count * frame])
+        del self._pending[: count * frame]
+        self._src.extend(self._mono_floats(raw, count))
+        return self._resample()
+
+    def _mono_floats(self, raw: bytes, frames: int) -> list[float]:
+        out: list[float] = []
+        channels = self.channels
+        endian = "<" if sys.byteorder == "little" else ">"
+        if self.sample_format == "int16":
+            values = struct.unpack(endian + "h" * (frames * channels), raw)
+            scale = 32768.0
+        elif self.sample_format == "int32":
+            values = struct.unpack(endian + "i" * (frames * channels), raw)
+            scale = 2147483648.0
+        elif self.sample_format == "float":
+            values = struct.unpack(endian + "f" * (frames * channels), raw)
+            scale = 1.0
+        else:
+            values = raw
+            scale = 128.0
+        for index in range(frames):
+            total = 0.0
+            base = index * channels
+            for channel in range(channels):
+                sample = values[base + channel]
+                if self.sample_format == "uint8":
+                    sample = int(sample) - 128
+                total += float(sample) / scale
+            out.append(total / channels)
+        return out
+
+    def _resample(self) -> bytes:
+        step = self.sample_rate / float(VOICE_SAMPLE_RATE)
+        pos = self._pos
+        packed: list[int] = []
+        last = len(self._src) - 1
+        while int(pos) + 1 <= last:
+            index = int(pos)
+            frac = pos - index
+            sample = self._src[index] * (1.0 - frac) + self._src[index + 1] * frac
+            if sample > 1.0:
+                sample = 1.0
+            elif sample < -1.0:
+                sample = -1.0
+            packed.append(int(sample * 32767.0))
+            pos += step
+        drop = int(pos)
+        if drop > 0:
+            del self._src[:drop]
+            pos -= drop
+        self._pos = pos
+        if not packed:
+            return b""
+        return struct.pack("<" + "h" * len(packed), *packed)
 
 
 def suggest_voice_filename() -> str:
@@ -99,7 +199,11 @@ class OggOpusWriter:
     def write_opus_packet(self, packet: bytes, *, samples: int = VOICE_SAMPLES_PER_FRAME) -> None:
         if self._closed:
             raise RuntimeError("writer closed")
-        self._granule += max(0, int(samples))
+        # RFC 7845: granule position is always samples at 48 kHz, even when
+        # the encoder input rate is 16 kHz. Counting input samples makes
+        # players report about one third of the real duration.
+        rate = max(1, int(self._settings.sample_rate))
+        self._granule += max(0, int(samples)) * 48_000 // rate
         self._write_page(packet, header_type=0x00)
 
     def close(self) -> None:

@@ -66,6 +66,7 @@ class HistoryEntry:
     delivery_hint: str = ""
     delivery_reason: str = ""
     retryable: bool = False
+    local_path: str = ""
 
 
 def _safe_peer_id(peer_addr: str) -> str:
@@ -279,6 +280,7 @@ def _entries_to_json(
                 "delivery_hint": e.delivery_hint,
                 "delivery_reason": e.delivery_reason,
                 "retryable": bool(e.retryable),
+                "local_path": e.local_path,
             }
             for e in entries
         ],
@@ -307,6 +309,7 @@ def _json_to_entries(data: bytes) -> tuple[str, List[HistoryEntry], Optional[str
                 delivery_hint=str(m.get("delivery_hint", "")),
                 delivery_reason=str(m.get("delivery_reason", "")),
                 retryable=bool(m.get("retryable", False)),
+                local_path=str(m.get("local_path", "")),
             )
         )
     truncated_at = obj.get("truncated_at")

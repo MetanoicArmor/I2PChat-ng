@@ -109,6 +109,7 @@ def _entry_to_dict(entry: HistoryEntry) -> dict:
         "delivery_hint": entry.delivery_hint,
         "delivery_reason": entry.delivery_reason,
         "retryable": bool(entry.retryable),
+        "local_path": entry.local_path,
     }
 
 
@@ -127,6 +128,7 @@ def _dict_to_entry(d: dict) -> HistoryEntry:
         delivery_hint=str(d.get("delivery_hint", "")),
         delivery_reason=str(d.get("delivery_reason", "")),
         retryable=bool(d.get("retryable", False)),
+        local_path=str(d.get("local_path", "")),
     )
 
 

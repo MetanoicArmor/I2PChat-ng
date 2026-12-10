@@ -104,6 +104,7 @@
     <string name="voice_slide_cancel">Свайп влево — отмена</string>
     <string name="voice_need_mic">Для голосовых нужен доступ к микрофону</string>
     <string name="voice_record_failed">Не удалось записать голосовое</string>
+    <string name="voice_silent">Микрофон не услышал звук</string>
     <string name="paste_invite">Вставить приглашение</string>
     <string name="group_default_title">Группа</string>
     <string name="group_preview">Группа · %1$s</string>

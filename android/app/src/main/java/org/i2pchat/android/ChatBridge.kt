@@ -240,7 +240,7 @@ fun resolveChatFilePath(text: String, appRoot: File, extraDirs: List<File> = emp
         text,
         "[file] ",
         appRoot,
-        listOf("downloads", "data/downloads", "files"),
+        listOf("downloads", "data/downloads", "files", "sent-voice"),
         extraDirs,
     )
 
@@ -447,6 +447,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     /** Where the running engine writes pictures and files; null until it has started. */
     @Volatile private var activeImagesDir: File? = null
     @Volatile private var activeFilesDir: File? = null
+    @Volatile private var activeSentVoiceDir: File? = null
 
     private fun outboundQueueStore(peer: String): File {
         val dir = File(appRoot, "outbound_queues").apply { mkdirs() }
@@ -549,6 +550,11 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                 val images = activeImagesDir
                 if (image || (images != null && file.parentFile?.absolutePath == images.absolutePath)) {
                     if (!historyShowsImage(peer, file)) file.delete()
+                    return
+                }
+                val sentVoice = activeSentVoiceDir
+                if (sentVoice != null && file.canonicalPath.startsWith(sentVoice.canonicalPath)) {
+                    if (!historyShowsFile(peer, file)) file.delete()
                     return
                 }
                 file.delete()
@@ -1079,6 +1085,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         val saved = (if (image) ui.imagesDir else ui.filesDir).trim()
         return listOfNotNull(
             if (image) activeImagesDir else activeFilesDir,
+            if (!image) activeSentVoiceDir else null,
             saved.takeIf { it.isNotEmpty() }?.let(::File),
         ).distinct()
     }
@@ -1176,6 +1183,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             val profileDir = File(appRoot, "profiles/$profile")
             activeFilesDir = if (filesDir.isBlank()) File(profileDir, "downloads") else File(filesDir)
             activeImagesDir = if (imagesDir.isBlank()) File(profileDir, "images") else File(imagesDir)
+            activeSentVoiceDir = File(profileDir, "sent-voice").apply { mkdirs() }
             sessionPassword = profilePassword
             val result = runCatching {
                 nativeStartSession(profile, profilePassword, router, ui, filesDir, imagesDir)
@@ -1774,17 +1782,35 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
+            val durable = archiveOutgoingVoice(file) ?: run {
+                file.delete()
+                file.parentFile?.deleteRecursively()
+                return@launch
+            }
             val batch = listOf(
                 OutboundFileQueueItem(
-                    localPath = file.absolutePath,
-                    displayName = file.name,
-                    sizeBytes = file.length(),
+                    localPath = durable.absolutePath,
+                    displayName = durable.name,
+                    sizeBytes = durable.length(),
                     image = false,
                 ),
             )
             hydrateOutboundQueueIfNeeded(id)
             fileSendCoordinator.enqueue(id, batch)
         }
+    }
+
+    /** Copy voice notes out of cache so history and playback keep a stable path after send. */
+    private fun archiveOutgoingVoice(temp: File): File? {
+        if (!temp.isFile || temp.length() < VoiceMessageRecorder.MIN_OUTPUT_BYTES) return null
+        val dir = activeSentVoiceDir ?: return null
+        dir.mkdirs()
+        val dest = uniqueFileIn(dir, temp.name)
+        return runCatching {
+            temp.copyTo(dest, overwrite = false)
+            temp.parentFile?.deleteRecursively()
+            dest
+        }.getOrNull()
     }
 
     fun sendFiles(uris: List<Uri>, image: Boolean) {
@@ -2404,6 +2430,16 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         (0 until rows.length()).any { rows.getJSONObject(it).optString("text") == wanted }
     }.getOrDefault(true)
 
+    private fun historyShowsFile(peer: String, file: File): Boolean = runCatching {
+        val rows = JSONArray(NativeEngine.nativeHistory(peer))
+        val wanted = "[file] ${file.absolutePath}"
+        val base = file.name
+        (0 until rows.length()).any {
+            val text = rows.getJSONObject(it).optString("text")
+            text == wanted || text.endsWith(base)
+        }
+    }.getOrDefault(true)
+
     private fun findFileMessageIdInHistory(peer: String, absolutePath: String, image: Boolean): String? =
         runCatching {
             val prefix = if (image) "[image] " else "[file] "
@@ -2709,12 +2745,15 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             )
         }
         _state.update { state ->
-            val without = state.transfers.filterNot { it.key == update.key }
-            val next = when (update.outcome) {
-                "completed", "failed" -> without + update
-                else -> without + update
+            val previous = state.transfers.find { it.key == update.key }
+            if (previous != null &&
+                (previous.outcome == "completed" || previous.outcome == "failed") &&
+                update.outcome == "active"
+            ) {
+                return@update state
             }
-            state.copy(transfers = next)
+            val without = state.transfers.filterNot { it.key == update.key }
+            state.copy(transfers = without + update)
         }
         if (update.outcome == "completed" || update.outcome == "failed") {
             viewModelScope.launch {

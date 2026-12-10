@@ -1662,6 +1662,11 @@ void ChatService::on_signal(const std::string& peer_addr, const protocol::Signal
             }
             peer->outbound_peer_received_name = signal.name;
             peer->outbound_peer_received = signal.byte_offset;
+            // A progress report that arrives after the send loop already
+            // published "completed" would put the bar back on "Sending file".
+            if (!peer->file_send_inflight) {
+                return;
+            }
             if (events_.on_transfer && !peer->last_outgoing_file_name.empty() &&
                 peer->last_outgoing_file_name == signal.name) {
                 transfer::Progress progress;
@@ -2084,6 +2089,7 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
         done->file_send_inflight = false;
         done->last_outgoing_resumable = false;
         done->last_outgoing_file_source.clear();
+        done->last_outgoing_file_name.clear();
         done->last_outgoing_bytes_sent = 0;
     }
     co_return true;
@@ -2228,6 +2234,7 @@ asio::awaitable<bool> ChatService::send_file_resume(std::string peer, std::files
         done->file_send_inflight = false;
         done->last_outgoing_resumable = false;
         done->last_outgoing_file_source.clear();
+        done->last_outgoing_file_name.clear();
         done->last_outgoing_bytes_sent = 0;
     }
     co_return true;

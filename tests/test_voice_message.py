@@ -19,3 +19,13 @@ def test_ogg_opus_writer_minimal(tmp_path: Path):
     data = path.read_bytes()
     assert data.startswith(b"OggS")
     assert b"OpusHead" in data
+    # Third page is the audio packet. Granule is 48 kHz samples: 20 ms → 960.
+    pages = []
+    offset = 0
+    while offset + 27 <= len(data) and data[offset : offset + 4] == b"OggS":
+        granule = int.from_bytes(data[offset + 6 : offset + 14], "little")
+        nseg = data[offset + 26]
+        body = sum(data[offset + 27 : offset + 27 + nseg])
+        pages.append(granule)
+        offset += 27 + nseg + body
+    assert pages[2] == 960

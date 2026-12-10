@@ -112,6 +112,7 @@
     <string name="voice_slide_cancel">Swipe left to cancel</string>
     <string name="voice_need_mic">Microphone permission is required for voice messages</string>
     <string name="voice_record_failed">Could not record voice message</string>
+    <string name="voice_silent">Microphone captured no sound</string>
     <string name="paste_invite">Paste invite</string>
     <string name="group_default_title">Group</string>
     <string name="group_preview">Group · %1$s</string>

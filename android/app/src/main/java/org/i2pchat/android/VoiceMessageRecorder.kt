@@ -12,9 +12,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Voice notes as Opus-in-Ogg (16 kHz mono, low bitrate) for chat file transfer. */
 object VoiceMessageRecorder {
-    const val SAMPLE_RATE_HZ = 16_000
+    const val SAMPLE_RATE_HZ = 48_000
     const val BIT_RATE_BPS = 24_000
     const val MAX_DURATION_MS = 180_000
+    /** Reject accidental taps and encoder headers with almost no audio. */
+    const val MIN_OUTPUT_BYTES = 800L
+    /** Below this, MediaRecorder heard only the noise floor. */
+    const val MIN_PEAK_AMPLITUDE = 400
 
     private const val TAG = "VoiceMessage"
 
@@ -33,8 +37,16 @@ object VoiceMessageRecorder {
     ) {
         private var recorder: MediaRecorder? = null
         private val released = AtomicBoolean(false)
+        private var peakAmplitude = 0
 
         val path: File get() = output
+
+        /** Loudest sample since the last call. MediaRecorder resets the value each read. */
+        fun pollAmplitude(): Int {
+            val level = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+            if (level > peakAmplitude) peakAmplitude = level
+            return peakAmplitude
+        }
 
         fun start(): Boolean {
             if (released.get()) return false
@@ -71,7 +83,10 @@ object VoiceMessageRecorder {
             return runCatching {
                 rec.stop()
                 rec.release()
-                if (output.isFile && output.length() > 0L) output else null
+                if (output.isFile && output.length() >= MIN_OUTPUT_BYTES && peakAmplitude >= MIN_PEAK_AMPLITUDE) output else {
+                    output.delete()
+                    null
+                }
             }.onFailure {
                 Log.w(TAG, "voice record stop failed", it)
                 runCatching { rec.release() }

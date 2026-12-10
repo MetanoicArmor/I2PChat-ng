@@ -228,7 +228,7 @@ fun KeetMessageBubble(
                     Text(attachment.displayName, style = MaterialTheme.typography.labelSmall, color = foreground)
                 }
             } else if (attachment != null && attachment.kind == MediaKind.Audio &&
-                (attachment.hasOpenablePath || attachment.hasSealed || !attachment.inlinePreview)
+                (attachment.hasOpenablePath || attachment.hasSealed)
             ) {
                 InlineAudioPlayer(
                     messageId = msg.messageId,

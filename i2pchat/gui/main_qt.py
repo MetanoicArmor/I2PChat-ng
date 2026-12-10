@@ -70,6 +70,7 @@ from i2pchat.protocol.message_delivery import (
     DELIVERY_STATE_DELIVERED,
     DELIVERY_STATE_FAILED,
     DELIVERY_STATE_QUEUED,
+    DELIVERY_STATE_SENDING,
     delivery_state_label,
     normalize_loaded_delivery_state,
 )
@@ -14064,13 +14065,17 @@ class ChatWindow(QtWidgets.QMainWindow):
                         and loaded_state == DELIVERY_STATE_FAILED
                         and e.retryable
                     )
+                    voice_path = self._playable_voice_note_path(e.local_path)
                     self._append_item(
                         ChatItem(
-                            kind=e.kind,
+                            kind="success" if voice_path else e.kind,
                             timestamp=ts_display,
                             sender=sender,
                             text=e.text,
                             message_id=e.message_id,
+                            saved_file_path=voice_path,
+                            file_name=os.path.basename(voice_path) if voice_path else None,
+                            is_sending=bool(voice_path),
                             delivery_state=loaded_state,
                             delivery_route=e.delivery_route,
                             delivery_hint=e.delivery_hint,
@@ -14281,9 +14286,163 @@ class ChatWindow(QtWidgets.QMainWindow):
     def _send_local_path(self, path: str, *, as_image: bool | None = None) -> None:
         self._send_local_paths([path], as_image=as_image)
 
+    def _voice_notes_dir(self) -> str:
+        if self.core is None:
+            return ""
+        root = os.path.join(self.core.get_profile_data_dir(), "voice-notes")
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        return root
+
+    def _path_is_profile_voice_note(self, path: str) -> bool:
+        root = self._voice_notes_dir()
+        if not root or not path:
+            return False
+        try:
+            return os.path.commonpath(
+                [os.path.realpath(root), os.path.realpath(path)]
+            ) == os.path.realpath(root)
+        except (OSError, ValueError):
+            return False
+
+    def _playable_voice_note_path(self, path: str) -> Optional[str]:
+        candidate = (path or "").strip()
+        if not candidate or not self._path_is_profile_voice_note(candidate):
+            return None
+        if not is_chat_audio_path(candidate) or not os.path.isfile(candidate):
+            return None
+        return os.path.realpath(candidate)
+
+    def _keep_voice_note(self, src: str) -> str:
+        """Copy a finished recording into the profile so Stop cannot erase it."""
+        source = (src or "").strip()
+        if not source or not os.path.isfile(source):
+            return ""
+        root = self._voice_notes_dir()
+        if not root:
+            return source
+        name = os.path.basename(source)
+        dest = os.path.join(root, name)
+        if os.path.exists(dest):
+            dest = os.path.join(root, f"{secrets.token_hex(4)}-{name}")
+        try:
+            shutil.copy2(source, dest)
+            os.chmod(dest, 0o600)
+        except OSError:
+            logger.exception("voice note copy failed")
+            return source
+        try:
+            os.unlink(source)
+            os.rmdir(os.path.dirname(source))
+        except OSError:
+            pass
+        return dest
+
+    def _pin_outgoing_voice(self, path: str, state: str, hint: str) -> None:
+        text = tr("voice.bubble")
+        if self._history_enabled and self.core is not None:
+            if self._history_loaded_for_peer is None:
+                self._try_load_history()
+            if self._history_loaded_for_peer is not None:
+                self._history_entries.append(
+                    HistoryEntry(
+                        kind="me",
+                        text=text,
+                        ts=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        delivery_state=(
+                            DELIVERY_STATE_QUEUED
+                            if state == DELIVERY_STATE_SENDING
+                            else state
+                        ),
+                        delivery_hint=hint,
+                        delivery_reason=hint if state == DELIVERY_STATE_FAILED else "",
+                        local_path=path,
+                    )
+                )
+                self._history_dirty = True
+        self._append_item(
+            ChatItem(
+                kind="success",
+                timestamp=_utc_hms_now(),
+                sender="Me",
+                text=text,
+                saved_file_path=path,
+                file_name=os.path.basename(path),
+                is_sending=True,
+                delivery_state=state,
+                delivery_hint=hint,
+                delivery_reason=hint if state == DELIVERY_STATE_FAILED else "",
+            )
+        )
+
+    def _set_voice_note_state(self, path: str, state: str, reason: str) -> None:
+        try:
+            target = os.path.realpath(path)
+        except OSError:
+            return
+        hint = reason if state == DELIVERY_STATE_FAILED else (
+            "" if state == DELIVERY_STATE_DELIVERED else tr("voice.waiting")
+        )
+        for row in range(self.chat_model.rowCount()):
+            item = self.chat_model.item_at(row)
+            if item is None or not item.saved_file_path:
+                continue
+            try:
+                same = os.path.realpath(item.saved_file_path) == target
+            except OSError:
+                same = False
+            if not same:
+                continue
+            self.chat_model.update_item(
+                row,
+                replace(
+                    item,
+                    delivery_state=state,
+                    delivery_hint=hint,
+                    delivery_reason=reason if state == DELIVERY_STATE_FAILED else "",
+                    delivered=state == DELIVERY_STATE_DELIVERED,
+                ),
+            )
+        changed = False
+        for index, entry in enumerate(self._history_entries):
+            stored = (entry.local_path or "").strip()
+            if not stored:
+                continue
+            try:
+                same = os.path.realpath(stored) == target
+            except OSError:
+                same = False
+            if not same:
+                continue
+            self._history_entries[index] = replace(
+                entry,
+                delivery_state=state,
+                delivery_hint=hint,
+                delivery_reason=reason if state == DELIVERY_STATE_FAILED else "",
+            )
+            changed = True
+        if changed:
+            self._history_dirty = True
+
+    def _sync_voice_note_delivery(self, queue) -> None:
+        for item in queue.items:
+            path = (item.local_path or "").strip()
+            if not self._path_is_profile_voice_note(path):
+                continue
+            if item.state == QueueItemState.FAILED:
+                self._set_voice_note_state(
+                    path, DELIVERY_STATE_FAILED, item.error or "cancelled"
+                )
+            elif item.state == QueueItemState.AWAITING_ACK:
+                self._set_voice_note_state(path, DELIVERY_STATE_SENDING, "")
+            elif item.state == QueueItemState.DELIVERED_FLASH:
+                self._set_voice_note_state(path, DELIVERY_STATE_DELIVERED, "")
+
     def _cleanup_voice_staging(self, item: OutboundFileQueueItem) -> None:
         path = (item.local_path or "").strip()
         if not path:
+            return
+        if self._path_is_profile_voice_note(path):
+            self._set_voice_note_state(path, DELIVERY_STATE_DELIVERED, "")
             return
         if "i2pchat-voice" not in path and "voice-out" not in path:
             return
@@ -14308,7 +14467,11 @@ class ChatWindow(QtWidgets.QMainWindow):
                 live = core.resolve_secure_live_peer(key) or key
                 if not live:
                     return
-                await core.connect(live)
+                if core.is_secure_live_for_peer(live):
+                    return
+                await core.connect_to_peer(
+                    live, activate_as_current=False, announce_to_ui=False
+                )
 
             send_epoch: dict[str, Optional[int]] = {"value": None}
 
@@ -14359,6 +14522,7 @@ class ChatWindow(QtWidgets.QMainWindow):
                 )
             except Exception:
                 pass
+        self._sync_voice_note_delivery(queue)
         QtCore.QTimer.singleShot(0, lambda: self._refresh_file_queue_bar(queue))
 
     def _on_file_queue_context_menu(self, pos) -> None:
@@ -14436,21 +14600,32 @@ class ChatWindow(QtWidgets.QMainWindow):
             self._file_queue_list.setVisible(False)
             return
         self._file_queue_bar.setVisible(True)
-        title = (active.display_name if active else "") or (
-            next(
-                (it.display_name for it in queue.items if it.state == QueueItemState.PENDING),
-                "",
+        headline = active
+        if headline is None:
+            headline = next(
+                (it for it in reversed(queue.items) if it.state == QueueItemState.FAILED),
+                None,
             )
-        )
+        if headline is None:
+            headline = next(
+                (it for it in queue.items if it.state == QueueItemState.PENDING),
+                None,
+            )
+        title = headline.display_name if headline is not None else ""
         extra = queue.more_pending_after_active()
         suffix = f" (+{extra} more)" if extra > 0 else ""
         state = ""
-        if active is not None:
+        if headline is not None:
             state = {
                 QueueItemState.SENDING: " — sending…",
                 QueueItemState.AWAITING_ACK: " — waiting for delivery…",
-                QueueItemState.FAILED: " — failed",
-            }.get(active.state, "")
+                QueueItemState.FAILED: " — failed"
+                + (
+                    f": {headline.error.strip()}"
+                    if headline is not None and (headline.error or "").strip()
+                    else ""
+                ),
+            }.get(headline.state, "")
         self._file_queue_label.setText(f"{title}{state}{suffix}")
         show_abort = active is not None and active.state in {
             QueueItemState.SENDING,
@@ -14458,7 +14633,8 @@ class ChatWindow(QtWidgets.QMainWindow):
         }
         self._file_queue_abort_btn.setVisible(show_abort)
         pending_n = sum(1 for it in queue.items if it.state == QueueItemState.PENDING)
-        self._file_queue_expand_btn.setVisible(pending_n > 0)
+        failed_n = sum(1 for it in queue.items if it.state == QueueItemState.FAILED)
+        self._file_queue_expand_btn.setVisible(pending_n > 0 or failed_n > 0)
         self._file_queue_expand_btn.setText("▴" if self._file_queue_expanded else "▾")
         show_prog = (
             active is not None
@@ -14470,7 +14646,9 @@ class ChatWindow(QtWidgets.QMainWindow):
             pct = int((active.transferred_bytes * 100) // active.size_bytes)
             self._file_queue_progress.setRange(0, 100)
             self._file_queue_progress.setValue(min(100, max(0, pct)))
-        self._file_queue_list.setVisible(self._file_queue_expanded and pending_n > 0)
+        self._file_queue_list.setVisible(
+            self._file_queue_expanded and (pending_n > 0 or failed_n > 0)
+        )
         if self._file_queue_list.isVisible():
             self._file_queue_drag_sync = True
             self._file_queue_list.clear()
@@ -14479,7 +14657,8 @@ class ChatWindow(QtWidgets.QMainWindow):
                     continue
                 label = f"{it.display_name} · {format_transfer_bytes(it.size_bytes)}"
                 if it.state == QueueItemState.FAILED:
-                    label = f"{label} (failed)"
+                    reason = (it.error or "failed").strip()
+                    label = f"{label} ({reason})"
                 row = QtWidgets.QListWidgetItem(label)
                 row.setData(QtCore.Qt.ItemDataRole.UserRole, it.id)
                 row.setData(QtCore.Qt.ItemDataRole.UserRole + 1, str(it.state))
@@ -14514,14 +14693,13 @@ class ChatWindow(QtWidgets.QMainWindow):
     def _notify_file_orchestrators_delivery(
         self, *, message_id: str = "", delivery_state: str = "", filename: str = ""
     ) -> None:
-        peer = self._outbound_peer_arg() or ""
-        orch = self._file_orchestrators.get(peer)
-        if orch is None:
+        if not self._file_orchestrators:
             return
-        if message_id and delivery_state:
-            orch.on_delivery(message_id, delivery_state)
-        if filename:
-            orch.on_file_delivered(filename)
+        for orch in self._file_orchestrators.values():
+            if message_id and delivery_state:
+                orch.on_delivery(message_id, delivery_state)
+            if filename:
+                orch.on_file_delivered(filename)
 
     def _send_local_paths(
         self, paths: list[str], *, as_image: bool | None = None
@@ -15525,29 +15703,36 @@ class ChatWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _on_voice_recorded(self, path: str) -> None:
-        self._voice_timer.stop()
-        self._refresh_voice_button_label()
-        peer = self._outbound_peer_arg()
-        if not peer or self.core is None:
+        try:
+            self._voice_timer.stop()
+            self._refresh_voice_button_label()
+            kept = self._keep_voice_note(path)
+            if not kept:
+                self.handle_error(tr("voice.empty"))
+                return
+            peer = self._outbound_peer_arg()
+            if not peer or self.core is None:
+                self._pin_outgoing_voice(kept, DELIVERY_STATE_FAILED, tr("voice.need_peer"))
+                self.handle_error(tr("voice.need_peer"))
+                return
+            self._pin_outgoing_voice(kept, DELIVERY_STATE_SENDING, tr("voice.waiting"))
+            self._send_local_paths([kept])
+        except Exception as exc:
+            logger.exception("voice note stop failed")
             try:
-                os.unlink(path)
-            except OSError:
-                pass
-            parent = os.path.dirname(path)
-            try:
-                os.rmdir(parent)
-            except OSError:
-                pass
-            self.handle_error(tr("voice.need_peer"))
-            return
-
-        self._send_local_paths([path])
+                self.handle_error(str(exc).strip() or type(exc).__name__)
+            except Exception:
+                logger.exception("voice note error report failed")
 
     @QtCore.pyqtSlot(str)
     def _on_voice_record_failed(self, message: str) -> None:
         self._voice_timer.stop()
         self._refresh_voice_button_label()
-        if message:
+        if message == "Recording was empty":
+            self.handle_error(tr("voice.empty"))
+        elif message == "Microphone did not start":
+            self.handle_error(tr("voice.mic_start"))
+        elif message:
             self.handle_error(message)
 
     @QtCore.pyqtSlot()
