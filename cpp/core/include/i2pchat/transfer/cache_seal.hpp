@@ -19,6 +19,13 @@ public:
     virtual bool write(ByteView plain) = 0;
     /// Writes the terminating chunk and closes the file.
     virtual bool finish() = 0;
+    /// Copy the push state into `out` for an in-process resume. The bytes stay
+    /// in caller memory and include the stream key, so the caller must wipe them.
+    virtual bool checkpoint(Bytes& out, ByteView key) {
+        (void)out;
+        (void)key;
+        return false;
+    }
 };
 
 /// 32-byte key. `wipe` is idempotent and zeroes the bytes.
@@ -45,6 +52,11 @@ private:
 
 [[nodiscard]] std::unique_ptr<CacheSink> open_sealed_writer(const std::filesystem::path& path,
                                                            ByteView key);
+
+/// Append to a sealed file using a checkpoint from this process. A checkpoint
+/// bound to a different key is rejected. Nothing is read from disk.
+[[nodiscard]] std::unique_ptr<CacheSink> open_sealed_writer_resume(
+    const std::filesystem::path& path, ByteView key, ByteView checkpoint);
 
 /// Decrypts `src` into `dest`. Returns false when the key is wrong, the file
 /// is truncated, or the write fails. A failed `dest` is removed.

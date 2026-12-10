@@ -73,7 +73,7 @@ public:
     /// Throws `std::filesystem::filesystem_error` when the file cannot be read
     /// and `std::length_error` when it is over the size limit for its kind.
     OutgoingTransfer(std::filesystem::path path, bool inline_image = false,
-                     std::size_t chunk_bytes = 4096);
+                     std::size_t chunk_bytes = 4096, std::uint64_t start_offset = 0);
 
     /// The offer frame. Must be sent before any chunk, and its message id is
     /// what the peer's ACK will refer to.
@@ -200,7 +200,31 @@ public:
     [[nodiscard]] bool receiving_file() const noexcept { return file_.has_value(); }
     [[nodiscard]] bool receiving_image() const noexcept { return image_.has_value(); }
 
+    struct FileResumePending {
+        std::string name;
+        std::filesystem::path write_path;
+        std::filesystem::path final_path;
+        std::uint64_t received = 0;
+        std::uint64_t total = 0;
+        std::uint64_t message_id = 0;
+        std::string seal_id;
+        /// In-memory secretstream checkpoint. Never written to disk.
+        Bytes seal_checkpoint;
+        ~FileResumePending() noexcept;
+    };
+
+    [[nodiscard]] bool has_file_resume_pending() const noexcept {
+        return resume_pending_.has_value();
+    }
+    [[nodiscard]] std::optional<std::pair<std::string, std::uint64_t>> file_resume_request()
+        const;
+    bool arm_file_receive_for_resume();
+    void clear_file_resume_pending() noexcept { resume_pending_.reset(); }
+
 private:
+    /// Keep a partial file, including a sealed stream checkpoint, for FILE_RESUME.
+    bool park_partial_for_resume();
+
     struct IncomingFile {
         /// Final destination.
         std::filesystem::path path;
@@ -254,6 +278,7 @@ private:
     std::optional<IncomingImage> image_;
     std::vector<std::string> image_lines_;
     bool image_lines_truncated_ = false;
+    std::optional<FileResumePending> resume_pending_;
 };
 
 }  // namespace i2pchat::transfer

@@ -190,6 +190,33 @@ Signal parse_signal(std::string_view body) {
         signal.well_formed = true;
         return signal;
     }
+    if (const auto tail = tail_after(signal.payload, "FILE_RESUME|")) {
+        signal.kind = SignalKind::FileResume;
+        const std::vector<std::string> parts = split(*tail, '|');
+        signal.name = trim(parts.front());
+        if (parts.size() > 1) {
+            if (const auto off = parse_uint(parts[1])) {
+                signal.byte_offset = *off;
+                signal.well_formed = !signal.name.empty();
+            }
+        }
+        return signal;
+    }
+    if (const auto tail = tail_after(signal.payload, "FILE_PROGRESS|")) {
+        signal.kind = SignalKind::FileProgress;
+        const std::vector<std::string> parts = split(*tail, '|');
+        signal.name = trim(parts.front());
+        if (parts.size() > 2) {
+            if (const auto id = parse_uint(parts[1])) {
+                if (const auto rx = parse_uint(parts[2])) {
+                    signal.message_id = *id;
+                    signal.byte_offset = *rx;
+                    signal.well_formed = !signal.name.empty();
+                }
+            }
+        }
+        return signal;
+    }
     if (signal.payload.find("QUIT") != std::string::npos) {
         signal.kind = SignalKind::Quit;
         signal.well_formed = true;
@@ -229,6 +256,16 @@ std::string build_reject_file(std::string_view filename) {
 }
 
 std::string build_abort_file() { return "ABORT_FILE"; }
+
+std::string build_file_resume(std::string_view filename, std::uint64_t byte_offset) {
+    return "FILE_RESUME|" + std::string(filename) + "|" + std::to_string(byte_offset);
+}
+
+std::string build_file_progress(std::string_view filename, std::uint64_t message_id,
+                                std::uint64_t received_bytes) {
+    return "FILE_PROGRESS|" + std::string(filename) + "|" + std::to_string(message_id) +
+           "|" + std::to_string(received_bytes);
+}
 
 std::string build_avatar_request() { return "AVATAR_REQUEST"; }
 

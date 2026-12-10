@@ -300,6 +300,8 @@ public:
     void save_replica_settings(storage::ReplicaSettings settings);
     void set_retention(storage::RetentionPolicy policy) { config_.retention = policy; }
     [[nodiscard]] bool running() const noexcept { return running_; }
+    /// Last outbound file/image offer id for a live peer (0 if unknown).
+    [[nodiscard]] std::uint64_t last_outbound_file_msg_id(std::string_view peer) const;
 
     [[nodiscard]] std::vector<groups::GroupState> list_groups() const;
     [[nodiscard]] std::optional<groups::StoredConversation> load_group(
@@ -331,6 +333,13 @@ private:
 
     void on_frame(const std::string& peer_addr, const PeerFrame& frame);
     void on_signal(const std::string& peer_addr, const protocol::Signal& signal);
+    void try_request_incoming_file_resume(const std::string& peer_addr);
+    asio::awaitable<bool> send_file_resume(std::string peer, std::filesystem::path path,
+                                           std::uint64_t offset);
+    /// Stop an outbound file the user cancelled. Clears resume state so a later
+    /// FILE_RESUME cannot read the file.
+    bool stop_outgoing_if_cancelled(const std::string& peer_addr,
+                                    transfer::OutgoingTransfer& outgoing);
     void on_link_closed(const std::string& peer_addr, const std::string& reason,
                         std::shared_ptr<PeerLink> link = {});
     void on_text(const std::string& peer_addr, const std::string& text,
@@ -343,6 +352,8 @@ private:
     void spawn_group_control(std::string group_id, nlohmann::json payload);
     asio::awaitable<void> deliver_group_control(std::string group_id, nlohmann::json payload);
     void on_established(PeerLink& link);
+    /// When transport becomes Ready, clear stuck dials and redial eligible peers.
+    void on_transport_ready(const std::string& reason);
     /// Redial a peer that already had a secure channel (20s…180s backoff).
     /// ``immediate`` skips the first wait (channel desync / replay tear-down).
     void schedule_auto_reconnect(Peer& peer, bool immediate = false);
@@ -352,6 +363,9 @@ private:
 
     asio::awaitable<void> accept_loop();
     asio::awaitable<void> blindbox_loop();
+    /// Probe SAM every few seconds; recreate the control session after router restarts.
+    asio::awaitable<void> sam_health_loop();
+    asio::awaitable<void> reconnect_sam_control();
     asio::awaitable<bool> send_offline(const std::string& peer_addr, std::string text,
                                        std::uint64_t msg_id);
     asio::awaitable<std::size_t> collect_from_peer(const std::string& peer_addr);
@@ -389,6 +403,8 @@ private:
     storage::ContactBook contacts_;
     session::SessionManager sessions_;
     std::shared_ptr<sam::SamSession> sam_;
+    std::optional<sam::SessionOptions> sam_session_options_;
+    bool sam_reconnect_inflight_ = false;
     std::shared_ptr<blindbox::ReplicaClient> replicas_;
     storage::ReplicaSettings replica_settings_;
     std::string replica_source_ = "none";

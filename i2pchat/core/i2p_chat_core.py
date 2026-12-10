@@ -1589,9 +1589,13 @@ class I2PChatCore:
             "invalid_format": 0,
             "expired_or_state": 0,
         }
-        self.session_manager = SessionManager()
+        self.session_manager = SessionManager(
+            on_transport_state_change=self._on_transport_state_changed,
+        )
         self._auto_reconnect = AutoReconnectBook()
         self._auto_reconnect_task: Optional[asyncio.Task] = None
+        self._sam_health_task: Optional[asyncio.Task] = None
+        self._sam_reconnect_lock = asyncio.Lock()
         # After a live drop, hold a new message this long so a reconnect can
         # take it. An explicit offline send does not wait.
         self._reconnect_grace_sec = 60.0
@@ -1629,8 +1633,24 @@ class I2PChatCore:
         self._recv_loop_active: bool = False
         self._file_xfer_debug: bool = _env_truthy("I2PCHAT_FILE_XFER_DEBUG")
         self._file_xfer_debug_last_recv_emit_mono: Optional[float] = None
+        # receiver: peer -> (partial_path, received_bytes, total_bytes)
+        self._file_resume_by_peer: dict[str, tuple[str, int, int]] = {}
+        # sender: peer -> basename -> absolute source path (for FILE_RESUME)
+        self._peer_outgoing_file_paths: dict[str, dict[str, str]] = {}
+        # sender: peer -> basename -> (bytes queued, size, mtime_ns)
+        self._peer_outgoing_resume: dict[str, dict[str, tuple[int, int, int]]] = {}
+        # Outbound bytes confirmed by peer via FILE_PROGRESS (peer -> basename -> bytes).
+        self._peer_outbound_progress: dict[str, dict[str, int]] = {}
+        # peer -> (basename, size, source_path) for the active outbound file send.
+        self._peer_active_outbound: dict[str, tuple[str, int, str]] = {}
+        self._block_peers: set[str] = set()
+        # file_id -> (path, peer, block_count, size, mtime_ns) while that send is active
+        self._block_outgoing: dict[str, tuple[str, str, int, int, int]] = {}
+        # Bumps on every local cancel so a send that has not started reading can see it.
+        self._outgoing_cancel_epoch: dict[str, int] = {}
+        self._block_incoming: dict[str, object] = {}
         self._codec = ProtocolCodec(
-            allowed_types={"U", "S", "P", "O", "F", "D", "E", "I", "H", "G"},
+            allowed_types={"U", "S", "P", "O", "F", "D", "E", "I", "H", "G", "K"},
             max_frame_body=self.MAX_FRAME_BODY,
         )
         blindbox_enabled_raw = os.environ.get("I2PCHAT_BLINDBOX_ENABLED", "").strip().lower()
@@ -6204,6 +6224,12 @@ class I2PChatCore:
         loop = asyncio.get_running_loop()
         self.session_manager.accept_task = loop.create_task(self.accept_loop())
         self.session_manager.tunnel_task = loop.create_task(self.tunnel_watcher())
+        if (
+            self._sam_health_task is not None
+            and not self._sam_health_task.done()
+        ):
+            self._sam_health_task.cancel()
+        self._sam_health_task = loop.create_task(self.sam_router_health_loop())
         self._ensure_group_mesh_runner(loop)
         if self._blindbox_ready():
             # Sync with early parallel boot (or run once if that task has not won yet).
@@ -9363,13 +9389,90 @@ class I2PChatCore:
         except Exception:
             pass
 
+    def _forget_outgoing_file(self, peer: str, filename: str) -> None:
+        paths = self._peer_outgoing_file_paths.get(peer)
+        path = paths.pop(filename, None) if paths is not None else None
+        marks = self._peer_outgoing_resume.get(peer)
+        if marks is not None:
+            marks.pop(filename, None)
+        if not path:
+            return
+        stale = [
+            file_id for file_id, rec in self._block_outgoing.items() if rec[0] == path
+        ]
+        for file_id in stale:
+            self._block_outgoing.pop(file_id, None)
+
+    def _outgoing_resume_allowed(
+        self,
+        peer: str,
+        filename: str,
+        path: str,
+        offset: int,
+        size: int,
+        mtime_ns: int,
+    ) -> bool:
+        record = self._peer_outgoing_resume.get(peer, {}).get(filename)
+        stored = self._peer_outgoing_file_paths.get(peer, {}).get(filename)
+        if record is None or stored != path or offset <= 0:
+            return False
+        mark, saved_size, saved_mtime = record
+        return offset <= mark and size == saved_size and mtime_ns == saved_mtime
+
+    def outgoing_cancel_epoch(self, peer_address: str) -> int:
+        try:
+            peer = self._normalize_peer_addr(peer_address)
+        except ValueError:
+            return 0
+        return self._outgoing_cancel_epoch.get(peer, 0)
+
+    def _take_transfer_cancel(self, sess: Any, peer: str, epoch: int) -> bool:
+        """True when this send must not read. Clears the flags it observed."""
+        stopped = (
+            self._outgoing_cancel_epoch.get(peer, 0) != epoch
+            or bool(getattr(sess, "_cancel_transfer", False))
+            or bool(getattr(sess, "_transfer_aborted_by_peer", False))
+            or bool(getattr(sess, "_transfer_rejected_by_peer", False))
+        )
+        if not stopped:
+            return False
+        sess._cancel_transfer = False
+        sess._transfer_aborted_by_peer = False
+        sess._transfer_rejected_by_peer = False
+        return True
+
+    def cancel_outgoing_file(self, peer_address: str) -> None:
+        """Stop reading an outbound file and tell the peer."""
+        try:
+            pr = self._normalize_peer_addr(peer_address)
+        except ValueError:
+            return
+        if not pr:
+            return
+        sess = self._session_view_for_peer_route(pr)
+        self._outgoing_cancel_epoch[pr] = self._outgoing_cancel_epoch.get(pr, 0) + 1
+        sess._cancel_transfer = True
+        self._cancel_transfer = True
+        active = self._peer_active_outbound.get(pr)
+        if active:
+            self._forget_outgoing_file(pr, active[0])
+        else:
+            stale = [file_id for file_id, rec in self._block_outgoing.items() if rec[1] == pr]
+            for file_id in stale:
+                self._block_outgoing.pop(file_id, None)
+        if sess.conn:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._send_abort_file(pr))
+            except RuntimeError:
+                pass
+
     def cancel_file_transfer(self) -> None:
         """Отменить текущую передачу файла (на получателе — также уведомить отправителя)."""
         lap = self._last_active_peer_for_telemetry()
         pr = self._normalize_peer_addr(self.current_peer_addr or lap or "")
         sess = self._session_view_for_peer_route(pr)
-        sess._cancel_transfer = True
-        self._cancel_transfer = True
+        self.cancel_outgoing_file(pr)
         if sess.incoming_file:
             try:
                 sess.incoming_file.close()
@@ -9386,16 +9489,322 @@ class I2PChatCore:
                 )
             )
             sess.incoming_info = None
-        if sess.conn:
+
+    async def request_file_resume_for_peer(
+        self, peer_address: Optional[str] = None
+    ) -> None:
+        """Ask the sender to continue a partial download after reconnect."""
+        lap = self._last_active_peer_for_telemetry()
+        try:
+            peer = self._normalize_peer_addr(
+                peer_address or self.current_peer_addr or lap or ""
+            )
+        except ValueError:
+            return
+        if not peer or not self._live_session_secure_ready(peer):
+            return
+        pending = self._file_resume_by_peer.get(peer)
+        if not pending:
+            return
+        path, received, total = pending
+        if not os.path.isfile(path) or received <= 0 or received >= total:
+            self._file_resume_by_peer.pop(peer, None)
+            return
+        writer, fpid, _ = self._writer_frame_peer_and_file_acks(peer)
+        if writer is None:
+            return
+        sess = self._session_view_for_peer_route(peer)
+        if sess.incoming_file:
             try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(self._send_abort_file(pr))
-            except RuntimeError:
+                sess.incoming_file.close()
+            except Exception:
                 pass
+        try:
+            sess.incoming_file = open(path, "r+b")
+            sess.incoming_file.seek(received)
+        except OSError as exc:
+            self._emit_error(f"Cannot reopen partial file: {exc}")
+            return
+        basename = os.path.basename(path)
+        sess.incoming_info = FileTransferInfo(
+            filename=path,
+            size=total,
+            received=received,
+            is_sending=False,
+        )
+        payload = f"FILE_RESUME|{basename}|{received}"
+        try:
+            await self._live_write_drain(
+                writer,
+                self.frame_message("S", f"__SIGNAL__:{payload}", peer_id=fpid),
+                sess=sess,
+            )
+            self._emit_system(
+                f"Requested file resume: {basename} from {received} bytes"
+            )
+        except Exception as exc:
+            self._emit_error(f"Could not request file resume: {exc}")
+
+    async def _on_block_manifest(self, body: str, peer: str, message_id: int) -> None:
+        from i2pchat.protocol.block_transfer import (
+            BlockFile,
+            BlockManifest,
+            manifest_is_acceptable,
+        )
+
+        raw = body[body.find("BLOCK_MANIFEST|") :]
+        manifest = BlockManifest.parse(raw.split("\n", 1)[0].strip())
+        if manifest is None or not manifest_is_acceptable(manifest):
+            self._emit_error("Rejected block file offer.")
+            return
+        if manifest.file_id in self._block_incoming or len(self._block_incoming) >= 4:
+            self._emit_error("Rejected block file offer.")
+            return
+        if manifest.size > self.MAX_FILE_SIZE:
+            self._emit_error(
+                f"File too large: {manifest.size} bytes "
+                f"(max {self.MAX_FILE_SIZE // (1024*1024)} MB)"
+            )
+            return
+        safe_name = sanitize_filename(manifest.name)
+        decision = await self._request_file_offer_decision(safe_name, manifest.size)
+        if decision is None:
+            await self.reject_incoming_file(safe_name, peer_for_route=peer)
+            self._emit_system(f"Incoming file rejected by user: {safe_name}")
+            return
+        from i2pchat.storage.media_prefs import resolve_save_as
+
+        chosen = resolve_save_as(decision) if decision else None
+        if decision and chosen is None:
+            self._emit_error(f"Cannot save the file to {decision}")
+            await self.reject_incoming_file(safe_name, peer_for_route=peer)
+            return
+        if chosen and os.path.exists(chosen):
+            safe_path = allocate_unique_filename(
+                os.path.dirname(chosen) or ".", os.path.basename(chosen)
+            )
+        elif chosen:
+            safe_path = chosen
+        else:
+            safe_path = allocate_unique_filename(get_downloads_dir(), safe_name)
+        try:
+            handle = open(safe_path, "xb")
+            try:
+                if manifest.size:
+                    handle.truncate(manifest.size)
+            finally:
+                handle.close()
+        except OSError as exc:
+            self._emit_error(f"Cannot create the incoming file: {exc}")
+            return
+        manifest.source_path = safe_path
+        self._block_incoming[manifest.file_id] = BlockFile(
+            manifest=manifest, message_id=int(message_id or 0)
+        )
+        self._emit_system(
+            f"Receiving blocked file: {os.path.basename(safe_path)} ({manifest.size} bytes)"
+        )
+
+    async def _on_block_frame(self, body: str, peer: str, writer, sess, message_id: int) -> None:
+        from i2pchat.protocol.block_transfer import BlockFile, chunk_fits, decode_block_frame
+
+        decoded = decode_block_frame(body.strip())
+        if decoded is None:
+            return
+        file_id, index, chunk = decoded
+        incoming = self._block_incoming.get(file_id)
+        if not isinstance(incoming, BlockFile):
+            return
+        path = incoming.manifest.source_path
+        if not path or not chunk_fits(incoming.manifest, index, len(chunk)):
+            return
+        offset = index * incoming.manifest.block_size
+        try:
+            with open(path, "r+b") as handle:
+                handle.seek(offset)
+                if handle.tell() != offset:
+                    return
+                handle.write(chunk)
+        except OSError:
+            self._emit_error("Cannot write the incoming file")
+            return
+        incoming.have.add(index)
+        if not incoming.complete():
+            missing = incoming.first_missing()
+            if missing is not None and len(incoming.have) + 3 < incoming.manifest.block_count:
+                return
+            if missing is not None and peer:
+                await self.send_control_to_peer(peer, f"BLOCK_WANT|{file_id}|{missing}")
+            return
+        ack_id = incoming.message_id or message_id
+        await self._send_live_frame(
+            writer,
+            sess,
+            "S",
+            f"__SIGNAL__:FILE_ACK|{incoming.manifest.name}|{ack_id}",
+            peer_id=peer,
+            priority=True,
+            wait=False,
+        )
+        self._emit_system(f"File received: {incoming.manifest.name}")
+        self._block_incoming.pop(file_id, None)
+
+    async def _announce_block_caps(self, peer: str) -> None:
+        try:
+            await self.send_control_to_peer(peer, "CAPS|blocks=1")
+        except Exception:
+            logger.debug("block caps announce failed", exc_info=True)
+
+    async def send_control_to_peer(self, peer: str, signal: str) -> None:
+        writer, fpid, _ = self._writer_frame_peer_and_text_acks(peer)
+        if writer is None:
+            return
+        sess = self._session_view_for_peer_route(peer)
+        await self._send_live_frame(
+            writer, sess, "S", f"__SIGNAL__:{signal}", peer_id=fpid, priority=True, wait=False
+        )
+
+    def note_block_caps(self, peer: str) -> None:
+        try:
+            self._block_peers.add(self._normalize_peer_addr(peer))
+        except ValueError:
+            return
+
+    async def _send_one_block(self, peer: str, file_id: str, index: int) -> None:
+        from i2pchat.protocol.block_transfer import encode_block_frame, read_block
+
+        try:
+            peer = self._normalize_peer_addr(peer)
+        except ValueError:
+            return
+        record = self._block_outgoing.get(file_id)
+        if record is None or index < 0:
+            return
+        source, owner, block_count, size, mtime_ns = record
+        if owner != peer or index >= block_count or not os.path.isfile(source):
+            return
+        try:
+            file_stat = os.stat(source)
+        except OSError:
+            self._block_outgoing.pop(file_id, None)
+            return
+        if file_stat.st_size != size or file_stat.st_mtime_ns != mtime_ns:
+            self._block_outgoing.pop(file_id, None)
+            return
+        writer, fpid, _ = self._writer_frame_peer_and_file_acks(peer)
+        if writer is None:
+            return
+        sess = self._session_view_for_peer_route(peer)
+        chunk = await asyncio.to_thread(read_block, source, index)
+        if not chunk:
+            return
+        await self._send_live_frame(
+            writer,
+            sess,
+            "K",
+            encode_block_frame(file_id, index, chunk),
+            peer_id=fpid,
+            priority=False,
+            wait=False,
+        )
+
+    async def _send_file_blocks(
+        self,
+        path,
+        peer,
+        writer,
+        fpid,
+        file_acks,
+        sess,
+        filename,
+        filesize,
+        cancel_epoch: Optional[int] = None,
+    ) -> Optional[int]:
+        from i2pchat.protocol.block_transfer import encode_block_frame, plan_manifest, read_block
+
+        manifest = plan_manifest(path)
+        try:
+            file_stat = os.stat(path)
+        except OSError:
+            return None
+        self._block_outgoing[manifest.file_id] = (
+            path,
+            peer,
+            manifest.block_count,
+            file_stat.st_size,
+            file_stat.st_mtime_ns,
+        )
+        out_msg_id: Optional[int] = None
+        block_epoch = (
+            cancel_epoch
+            if cancel_epoch is not None
+            else self._outgoing_cancel_epoch.get(peer, 0)
+        )
+        async with sess.file_send_lock:
+            if self._take_transfer_cancel(sess, peer, block_epoch):
+                self._emit_error("File transfer cancelled")
+                return None
+            sess._file_transfer_active = True
+            sess._cancel_transfer = False
+            try:
+                self._emit_system(
+                    f"Sending file in blocks: {filename} ({manifest.block_count} blocks)"
+                )
+                out_msg_id = int(
+                    await self._send_live_frame(
+                        writer,
+                        sess,
+                        "S",
+                        f"__SIGNAL__:{manifest.wire()}",
+                        peer_id=fpid,
+                        priority=False,
+                        wait=False,
+                    )
+                )
+                self._register_pending_ack(
+                    file_acks,
+                    out_msg_id,
+                    token=filename,
+                    ack_kind="file",
+                    routing_peer_id=fpid or peer,
+                )
+                for index in range(manifest.block_count):
+                    if sess._cancel_transfer:
+                        raise Exception("Transfer cancelled by user")
+                    if sess._transfer_aborted_by_peer:
+                        raise Exception("Transfer cancelled by receiver")
+                    if sess._transfer_rejected_by_peer:
+                        raise Exception("Receiver rejected the file")
+                    chunk = await asyncio.to_thread(read_block, path, index)
+                    await self._send_live_frame(
+                        writer,
+                        sess,
+                        "K",
+                        encode_block_frame(manifest.file_id, index, chunk),
+                        peer_id=fpid,
+                        priority=False,
+                        wait=False,
+                    )
+                return out_msg_id
+            except Exception as exc:
+                self._forget_outgoing_file(peer, filename)
+                self._emit_error(f"Block file transfer failed: {exc}")
+                return None
+            finally:
+                self._block_outgoing.pop(manifest.file_id, None)
+                sess._file_transfer_active = False
+                self._peer_active_outbound.pop(peer, None)
+        return out_msg_id
 
     async def send_file(
-        self, path: str, *, peer_address: Optional[str] = None
-    ) -> None:
+        self,
+        path: str,
+        *,
+        peer_address: Optional[str] = None,
+        start_offset: int = 0,
+        resume: bool = False,
+        cancel_epoch: Optional[int] = None,
+    ) -> Optional[int]:
         peer_for_route = ""
         if peer_address and str(peer_address).strip():
             try:
@@ -9409,20 +9818,88 @@ class I2PChatCore:
             )
         if not peer_for_route:
             self._emit_error("No peer selected for file transfer.")
-            return
+            return None
+        send_epoch = (
+            cancel_epoch
+            if cancel_epoch is not None
+            else self._outgoing_cancel_epoch.get(peer_for_route, 0)
+        )
         if not self._require_secure_channel(outbound_peer=peer_for_route):
-            return
+            return None
 
         writer, fpid, file_acks = self._writer_frame_peer_and_file_acks(peer_for_route)
         if writer is None:
             self._emit_error("No live connection for the selected peer.")
-            return
+            return None
 
         sess = self._session_view_for_peer_route(peer_for_route)
         filename = os.path.basename(path)
-        filesize = os.path.getsize(path)
+        try:
+            file_stat = os.stat(path)
+        except OSError as exc:
+            self._emit_error(f"Cannot read the file to send: {exc}")
+            return None
+        filesize = file_stat.st_size
+        mtime_ns = file_stat.st_mtime_ns
+        out_msg_id: Optional[int] = None
+        offset = max(0, int(start_offset))
+        if offset >= filesize:
+            self._emit_error("File resume offset is past end of file.")
+            return None
+        if resume:
+            if offset <= 0:
+                self._emit_error("File resume refused.")
+                return None
+        elif offset != 0:
+            self._emit_error("File resume refused.")
+            return None
+        elif peer_for_route in self._block_peers:
+            self._peer_outgoing_resume.setdefault(peer_for_route, {})[filename] = (
+                0,
+                filesize,
+                mtime_ns,
+            )
+            self._peer_outgoing_file_paths.setdefault(peer_for_route, {})[filename] = path
+            self._peer_active_outbound[peer_for_route] = (filename, filesize, path)
+            self._peer_outbound_progress.setdefault(peer_for_route, {}).pop(filename, None)
+            return await self._send_file_blocks(
+                path,
+                peer_for_route,
+                writer,
+                fpid,
+                file_acks,
+                sess,
+                filename,
+                filesize,
+                cancel_epoch=send_epoch,
+            )
 
         async with sess.file_send_lock:
+            if self._take_transfer_cancel(sess, peer_for_route, send_epoch):
+                self._emit_error("File transfer cancelled")
+                return None
+            if resume:
+                try:
+                    file_stat = os.stat(path)
+                except OSError as exc:
+                    self._emit_error(f"Cannot read the file to send: {exc}")
+                    return None
+                filesize = file_stat.st_size
+                mtime_ns = file_stat.st_mtime_ns
+                if offset >= filesize or not self._outgoing_resume_allowed(
+                    peer_for_route, filename, path, offset, filesize, mtime_ns
+                ):
+                    self._emit_error("File resume refused.")
+                    return None
+            else:
+                self._peer_outgoing_resume.setdefault(peer_for_route, {})[filename] = (
+                    0,
+                    filesize,
+                    mtime_ns,
+                )
+            self._peer_outgoing_file_paths.setdefault(peer_for_route, {})[filename] = path
+            self._peer_active_outbound[peer_for_route] = (filename, filesize, path)
+            self._peer_outbound_progress.setdefault(peer_for_route, {}).pop(filename, None)
             sess._file_transfer_active = True
             sess._soft_signal_ack_since_drain = 0
             sess._cancel_transfer = False
@@ -9430,31 +9907,38 @@ class I2PChatCore:
             sess._transfer_rejected_by_peer = False
 
             try:
-                self._emit_system(f"Sending file: {filename} ({filesize} bytes)")
+                if resume and offset > 0:
+                    self._emit_system(
+                        f"Resuming file: {filename} ({offset}/{filesize} bytes)"
+                    )
+                else:
+                    self._emit_system(f"Sending file: {filename} ({filesize} bytes)")
 
-                header = f"{filename}|{filesize}"
-                file_msg_id = await self._send_live_frame(
-                    writer,
-                    sess,
-                    "F",
-                    header,
-                    peer_id=fpid,
-                    priority=False,
-                    wait=False,
-                )
-                routing_pid = fpid or self._normalize_peer_addr(peer_for_route)
-                self._register_pending_ack(
-                    file_acks,
-                    file_msg_id,
-                    token=os.path.basename(filename),
-                    ack_kind="file",
-                    routing_peer_id=routing_pid,
-                )
+                if not (resume and offset > 0):
+                    header = f"{filename}|{filesize}"
+                    file_msg_id = await self._send_live_frame(
+                        writer,
+                        sess,
+                        "F",
+                        header,
+                        peer_id=fpid,
+                        priority=False,
+                        wait=False,
+                    )
+                    out_msg_id = int(file_msg_id)
+                    routing_pid = fpid or self._normalize_peer_addr(peer_for_route)
+                    self._register_pending_ack(
+                        file_acks,
+                        file_msg_id,
+                        token=os.path.basename(filename),
+                        ack_kind="file",
+                        routing_peer_id=routing_pid,
+                    )
 
                 info = FileTransferInfo(
                     filename=filename,
                     size=filesize,
-                    received=0,
+                    received=offset,
                     is_sending=True,
                     source_path=path,
                 )
@@ -9462,9 +9946,13 @@ class I2PChatCore:
 
                 chunk_size = _file_read_chunk_bytes()
                 drain_batch = _file_send_drain_batch()
-                sent = 0
+                sent = offset
                 pending_drains = 0
                 with open(path, "rb") as f:
+                    if offset:
+                        f.seek(offset)
+                        if f.tell() != offset:
+                            raise OSError("resume seek did not land on the requested offset")
                     while True:
                         if sess._cancel_transfer:
                             if pending_drains:
@@ -9529,11 +10017,20 @@ class I2PChatCore:
                             pending_drains += 1
 
                         sent += len(chunk)
+                        self._peer_outgoing_resume.setdefault(peer_for_route, {})[filename] = (
+                            sent,
+                            filesize,
+                            mtime_ns,
+                        )
                         if should_emit_file_progress(sent, len(chunk), filesize):
+                            peer_rx = self._peer_outbound_progress.get(
+                                peer_for_route, {}
+                            ).get(filename, 0)
+                            shown = peer_rx if peer_rx > 0 else sent
                             info = FileTransferInfo(
                                 filename=filename,
                                 size=filesize,
-                                received=sent,
+                                received=shown,
                                 is_sending=True,
                                 source_path=path,
                             )
@@ -9568,6 +10065,8 @@ class I2PChatCore:
                         loop.create_task(self.receive_loop(sess.conn, peer_id=fpid))
                     except RuntimeError:
                         pass
+                self._forget_outgoing_file(peer_for_route, filename)
+                return out_msg_id if out_msg_id is not None else 0
 
             except (ConnectionError, ConnectionResetError, BrokenPipeError, OSError) as e:
                 info = FileTransferInfo(
@@ -9582,6 +10081,7 @@ class I2PChatCore:
 
             except asyncio.CancelledError:
                 # Worker/group cancel (or task cancel): notify peer, then re-raise.
+                self._forget_outgoing_file(peer_for_route, filename)
                 try:
                     await self._send_abort_file(peer_for_route)
                 except Exception:
@@ -9598,6 +10098,8 @@ class I2PChatCore:
                 raise
 
             except Exception as e:
+                if "cancel" in str(e).lower() or "rejected" in str(e).lower():
+                    self._forget_outgoing_file(peer_for_route, filename)
                 rejected = "rejected" in str(e).lower()
                 info = FileTransferInfo(
                     filename=filename,
@@ -9615,10 +10117,12 @@ class I2PChatCore:
             finally:
                 sess._file_transfer_active = False
                 sess._soft_signal_ack_since_drain = 0
+                self._peer_active_outbound.pop(peer_for_route, None)
                 try:
                     await self._release_priority_frames(writer, sess)
                 except Exception:
                     pass
+        return None
 
     async def send_image_lines(
         self, lines: list[str], *, peer_address: Optional[str] = None
@@ -9650,7 +10154,11 @@ class I2PChatCore:
             await writer.drain()
 
     async def send_image(
-        self, path: str, *, peer_address: Optional[str] = None
+        self,
+        path: str,
+        *,
+        peer_address: Optional[str] = None,
+        cancel_epoch: Optional[int] = None,
     ) -> Optional[str]:
         """
         Отправить изображение (PNG/JPEG/WebP) с валидацией.
@@ -9684,8 +10192,9 @@ class I2PChatCore:
             return None
 
         file_hash = hashlib.sha256(payload).hexdigest()[:8]
-        local_filename = f"img_{int(time.time())}_{file_hash}.{detected_ext}"
-        local_path = os.path.join(get_images_dir(), local_filename)
+        out_dir = os.path.join(get_images_dir(), f"out-{file_hash}")
+        os.makedirs(out_dir, exist_ok=True)
+        local_path = os.path.join(out_dir, filename)
 
         try:
             with open(local_path, "wb") as f:
@@ -9718,194 +10227,18 @@ class I2PChatCore:
             self._emit_error("No live connection for the selected peer.")
             return None
 
-        sess = self._session_view_for_peer_route(peer_for_route)
-        async with sess.file_send_lock:
-            sess._file_transfer_active = True
-            sess._soft_signal_ack_since_drain = 0
-            sess._cancel_transfer = False
+        msg_id = await self.send_file(
+            local_path, peer_address=peer_for_route, cancel_epoch=cancel_epoch
+        )
+        if msg_id is None:
+            return None
+        self._emit_system(f"Sending image as file: {filename} ({filesize} bytes)")
+        self._emit_inline_image(
+            local_path, is_from_me=True, sent_filename=os.path.basename(local_path)
+        )
+        cleanup_images_cache()
+        return local_path
 
-            try:
-                self._emit_system(f"Sending image: {filename} ({filesize} bytes)")
-
-                # Прогресс загрузки в UI (is_inline_image — чтобы GUI заменил виджет на превью, не «File sent»)
-                self._emit_file_event(
-                    FileTransferInfo(
-                        filename=filename,
-                        size=filesize,
-                        received=0,
-                        is_sending=True,
-                        is_inline_image=True,
-                        source_path=path,
-                    )
-                )
-
-                # Отправляем заголовок: G + filename|size
-                header = f"{filename}|{filesize}"
-                image_msg_id = await self._send_live_frame(
-                    writer,
-                    sess,
-                    "G",
-                    header,
-                    peer_id=fpid,
-                    priority=False,
-                    wait=False,
-                )
-                routing_pid = fpid or self._normalize_peer_addr(peer_for_route)
-                self._register_pending_ack(
-                    image_acks,
-                    image_msg_id,
-                    token=os.path.basename(filename),
-                    ack_kind="image",
-                    routing_peer_id=routing_pid,
-                )
-
-                chunk_size = _file_read_chunk_bytes()
-                drain_batch = _file_send_drain_batch()
-                sent = 0
-                pending_drains = 0
-                offset = 0
-                while offset < filesize:
-                    if sess._cancel_transfer:
-                        if pending_drains:
-                            try:
-                                async with sess.write_lock:
-                                    await writer.drain()
-                            except Exception:
-                                pass
-                        raise Exception("Transfer cancelled by user")
-                    if not sess.conn:
-                        raise ConnectionError("Connection lost during transfer")
-
-                    chunk = payload[offset : offset + chunk_size]
-                    offset += len(chunk)
-                    if not chunk:
-                        break
-
-                    encoded = base64.b64encode(chunk).decode()
-                    force_drain = pending_drains + 1 >= drain_batch
-                    t0 = time.monotonic()
-                    await self._send_live_frame(
-                        writer,
-                        sess,
-                        "G",
-                        encoded,
-                        peer_id=fpid,
-                        drain=force_drain,
-                        priority=False,
-                        wait=False,
-                    )
-                    if force_drain:
-                        if self._file_xfer_debug:
-                            dt = time.monotonic() - t0
-                            if dt >= 0.25:
-                                logger.info(
-                                    "file xfer image send: slow drain %.3fs bytes_sent=%s batch=%s",
-                                    dt,
-                                    sent + len(chunk),
-                                    drain_batch,
-                                )
-                        pending_drains = 0
-                    else:
-                        pending_drains += 1
-
-                    sent += len(chunk)
-                    if should_emit_file_progress(sent, len(chunk), filesize):
-                        self._emit_file_event(
-                            FileTransferInfo(
-                                filename=filename,
-                                size=filesize,
-                                received=sent,
-                                is_sending=True,
-                                is_inline_image=True,
-                                source_path=path,
-                            )
-                        )
-
-                if pending_drains:
-                    async with sess.write_lock:
-                        await writer.drain()
-
-                await self._send_live_frame(
-                    writer,
-                    sess,
-                    "G",
-                    "__IMG_END__",
-                    peer_id=fpid,
-                    priority=False,
-                    wait=False,
-                )
-
-                self._emit_file_event(
-                    FileTransferInfo(
-                        filename=filename,
-                        size=filesize,
-                        received=filesize,
-                        is_sending=True,
-                        is_inline_image=True,
-                        source_path=path,
-                    )
-                )
-
-                # Уведомляем UI об отправленном изображении (filename для галочки доставки)
-                self._emit_inline_image(local_path, is_from_me=True, sent_filename=filename)
-
-                # Очистка кэша при необходимости
-                cleanup_images_cache()
-
-                return local_path
-
-            except (ConnectionError, ConnectionResetError, BrokenPipeError, OSError) as e:
-                self._emit_file_event(
-                    FileTransferInfo(
-                        filename=filename,
-                        size=filesize,
-                        received=-1,
-                        is_sending=True,
-                        is_inline_image=True,
-                        source_path=path,
-                    )
-                )
-                self._emit_error(f"Image transfer interrupted: connection lost")
-                return None
-
-            except asyncio.CancelledError:
-                try:
-                    await self._send_abort_file(peer_for_route)
-                except Exception:
-                    pass
-                self._emit_file_event(
-                    FileTransferInfo(
-                        filename=filename,
-                        size=filesize,
-                        received=-1,
-                        is_sending=True,
-                        is_inline_image=True,
-                        source_path=path,
-                    )
-                )
-                self._emit_error("Image transfer cancelled")
-                raise
-
-            except Exception as e:
-                self._emit_file_event(
-                    FileTransferInfo(
-                        filename=filename,
-                        size=filesize,
-                        received=-1,
-                        is_sending=True,
-                        is_inline_image=True,
-                        source_path=path,
-                    )
-                )
-                self._emit_error(f"Image transfer failed: {e}")
-                return None
-            finally:
-                sess._file_transfer_active = False
-                sess._soft_signal_ack_since_drain = 0
-                try:
-                    await self._release_priority_frames(writer, sess)
-                except Exception:
-                    pass
 
     async def send_control(self, signal: str) -> None:
         lap = self._last_active_peer_for_telemetry()
@@ -10108,6 +10441,45 @@ class I2PChatCore:
         except RuntimeError:
             return
         self._auto_reconnect_task = loop.create_task(self._auto_reconnect_loop())
+
+    def _on_transport_state_changed(
+        self, old: TransportState, new: TransportState, reason: str
+    ) -> None:
+        if new != TransportState.READY or old == TransportState.READY:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._flush_peers_after_transport_ready(reason))
+
+    async def _flush_peers_after_transport_ready(self, reason: str) -> None:
+        """Redial as soon as SAM/tunnels are usable again (skip stuck CONNECTING)."""
+        if self.session_manager.transport_state != TransportState.READY:
+            return
+        logger.debug("Transport ready (%s); flushing peer reconnects", reason or "n/a")
+        if self.session_manager.outbound_connect_busy:
+            self.session_manager.set_outbound_connect_busy(False)
+        for peer_id, transport in list(self.session_manager.peer_transport.items()):
+            if self._live_session_secure_ready(peer_id):
+                continue
+            if transport.peer_state in {PeerState.CONNECTING, PeerState.HANDSHAKING}:
+                self.session_manager.reset_peer_lifecycle(
+                    peer_id,
+                    reason="transport-recovered",
+                    keep_reconnect_metadata=True,
+                )
+        now = time.monotonic()
+        for peer_id in self._auto_reconnect.tracked():
+            self._auto_reconnect.nudge(peer_id, now)
+        cur = self._normalize_peer_addr(self.current_peer_addr or "")
+        if cur and self._auto_reconnect.expects_reconnect(cur):
+            self._auto_reconnect.nudge(cur, now)
+        self._ensure_auto_reconnect()
+        secure = set(self.list_secure_live_peers())
+        for peer in self._auto_reconnect.tick(now, secure=secure):
+            self._mark_reconnecting(peer)
+            asyncio.get_running_loop().create_task(self._auto_reconnect_once(peer))
 
     async def _auto_reconnect_loop(self) -> None:
         """Redial peers that already had a secure channel and were not hung up."""
@@ -11420,6 +11792,12 @@ class I2PChatCore:
                 "Secure channel with PFS established", kind="info", peer=peer_addr_norm
             )
             self._emit_notice("✔ Ready! You can now send messages.", peer=peer_addr_norm)
+        if peer_addr_norm:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._announce_block_caps(peer_addr_norm))
+            except RuntimeError:
+                pass
         self._trigger_blindbox_hot_poll("peer-online")
         self._notify_group_mesh_manager()
         if peer_addr_norm:
@@ -11482,6 +11860,10 @@ class I2PChatCore:
         for pid in list(self._live_sessions.keys()):
             await self.disconnect_peer(pid)
 
+        if self._sam_health_task is not None and not self._sam_health_task.done():
+            self._sam_health_task.cancel()
+            await asyncio.gather(self._sam_health_task, return_exceptions=True)
+        self._sam_health_task = None
         await self.session_manager.cancel_tasks_and_close_session()
         if self._blindbox_task is not None and not self._blindbox_task.done():
             self._blindbox_task.cancel()
@@ -11498,6 +11880,116 @@ class I2PChatCore:
         )
 
     # ---------- фоновые циклы ----------
+
+    async def sam_router_health_loop(self) -> None:
+        from i2pchat.router.runtime import is_tcp_open
+
+        while True:
+            await asyncio.sleep(5)
+            if self.my_dest is None:
+                continue
+            host, port = self.sam_address
+            if not is_tcp_open(host, int(port)):
+                self.session_manager.transition_transport(
+                    TransportState.FAILED, reason="sam-endpoint-unreachable"
+                )
+                self._emit_status("local_ok")
+                continue
+            if self.session_manager.session_socket is None:
+                await self._reopen_sam_session()
+                continue
+            try:
+                await asyncio.wait_for(
+                    i2plib.dest_lookup(
+                        self.my_dest.base32 + ".b32.i2p",
+                        sam_address=self.sam_address,
+                    ),
+                    timeout=5.0,
+                )
+                if self.session_manager.transport_state in {
+                    TransportState.FAILED,
+                    TransportState.DEGRADED,
+                    TransportState.SAM_CONNECTED,
+                    TransportState.WARMING_TUNNELS,
+                }:
+                    self._emit_status("visible")
+                    self.session_manager.transition_transport(
+                        TransportState.READY, reason="tunnel-health-ok"
+                    )
+            except Exception as exc:
+                if _blindbox_runtime_transport_error(exc):
+                    await self._reopen_sam_session()
+                elif self.session_manager.transport_state == TransportState.READY:
+                    self._emit_status("local_ok")
+                    self.session_manager.transition_transport(
+                        TransportState.DEGRADED, reason="tunnel-health-timeout"
+                    )
+
+    async def _reopen_sam_session(self) -> None:
+        if self.my_dest is None:
+            return
+        async with self._sam_reconnect_lock:
+            if self.session_manager.session_socket is not None:
+                try:
+                    _, writer = self.session_manager.session_socket
+                    writer.close()
+                except Exception:
+                    pass
+                self.session_manager.session_socket = None
+            for name in ("accept_task", "tunnel_task"):
+                task = getattr(self.session_manager, name)
+                if task is not None and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                setattr(self.session_manager, name, None)
+            self.session_manager.transition_transport(
+                TransportState.WARMING_TUNNELS, reason="sam-reconnect"
+            )
+            try:
+                self.session_manager.session_socket = await i2plib.create_session(
+                    self.session_id,
+                    destination=self.my_dest,
+                    sam_address=self.sam_address,
+                    options=self._sam_tunnel_options(quantity=3),
+                    session_create_timeout=self._sam_session_create_timeout,
+                )
+            except Exception as exc:
+                self.session_manager.transition_transport(
+                    TransportState.FAILED, reason=f"sam-reconnect:{type(exc).__name__}"
+                )
+                self._emit_error(_sam_unreachable_user_message(self.sam_address))
+                return
+            self.session_manager.transition_transport(
+                TransportState.SAM_CONNECTED, reason="sam-reconnected"
+            )
+            loop = asyncio.get_running_loop()
+            self.session_manager.accept_task = loop.create_task(self.accept_loop())
+            self.session_manager.tunnel_task = loop.create_task(self.tunnel_watcher())
+            tunnels_ready = False
+            try:
+                await asyncio.wait_for(
+                    i2plib.dest_lookup(
+                        self.my_dest.base32 + ".b32.i2p",
+                        sam_address=self.sam_address,
+                    ),
+                    timeout=8.0,
+                )
+                tunnels_ready = True
+            except Exception:
+                pass
+            if tunnels_ready:
+                self._emit_status("visible")
+                self.session_manager.transition_transport(
+                    TransportState.READY, reason="tunnels-ready"
+                )
+            else:
+                self._emit_status("local_ok")
+                self.session_manager.transition_transport(
+                    TransportState.DEGRADED, reason="tunnels-pending"
+                )
 
     async def accept_loop(self) -> None:
         while True:
@@ -12264,6 +12756,8 @@ class I2PChatCore:
                     except Exception as e:
                         self._emit_error(f"Invalid file header: {e}")
 
+                elif msg_type == "K":
+                    await self._on_block_frame(body, peer_id or "", writer, sess, msg_id)
                 elif msg_type == "D":
                     try:
                         if sess.incoming_file and sess.incoming_info:
@@ -12295,6 +12789,24 @@ class I2PChatCore:
                                             )
                                     self._file_xfer_debug_last_recv_emit_mono = now
                                 self._emit_file_event(sess.incoming_info)
+                            ack_id = sess._incoming_file_msg_id
+                            if ack_id and should_emit_file_progress(rcv, clen, tot):
+                                bn = os.path.basename(sess.incoming_info.filename)
+                                try:
+                                    loop = asyncio.get_running_loop()
+                                    loop.create_task(
+                                        self._send_live_frame(
+                                            writer,
+                                            sess,
+                                            "S",
+                                            f"__SIGNAL__:FILE_PROGRESS|{bn}|{ack_id}|{rcv}",
+                                            peer_id=peer_id,
+                                            priority=False,
+                                            wait=False,
+                                        )
+                                    )
+                                except RuntimeError:
+                                    pass
                     except Exception as e:
                         self._emit_error(f"File chunk error: {e}")
                         if sess.incoming_file:
@@ -12329,6 +12841,23 @@ class I2PChatCore:
                         except Exception:
                             pass
                         if received_size != expected_size:
+                            peer_resume = peer_id or self._normalize_peer_addr(
+                                self.current_peer_addr or ""
+                            )
+                            if (
+                                peer_resume
+                                and received_size > 0
+                                and received_size < expected_size
+                            ):
+                                self._file_resume_by_peer[peer_resume] = (
+                                    ack_filename,
+                                    received_size,
+                                    expected_size,
+                                )
+                                self._emit_system(
+                                    f"File incomplete ({received_size}/{expected_size} bytes); "
+                                    f"will request resume when the link is back."
+                                )
                             self._emit_error(
                                 f"File transfer incomplete: expected {expected_size} bytes, got {received_size}"
                             )
@@ -12340,10 +12869,6 @@ class I2PChatCore:
                                     is_sending=False,
                                 )
                             )
-                            try:
-                                os.remove(ack_filename)
-                            except OSError:
-                                pass
                             sess.incoming_file = None
                             sess.incoming_info = None
                             sess._incoming_file_msg_id = None
@@ -12541,6 +13066,47 @@ class I2PChatCore:
                                     self.on_image_delivered(ack_filename)
                             except Exception:
                                 self._record_ack_drop("invalid_format", "IMG_ACK parse failed")
+                        elif body.startswith("CAPS|") and "blocks=1" in body:
+                            who = peer_id or self._normalize_peer_addr(sess.peer_id or "")
+                            if who:
+                                self.note_block_caps(who)
+                        elif "BLOCK_MANIFEST|" in body:
+                            await self._on_block_manifest(body, peer_id or "", msg_id)
+                        elif "BLOCK_WANT|" in body:
+                            from i2pchat.protocol.block_transfer import parse_want
+
+                            parsed = parse_want(body[body.find("BLOCK_WANT|") :])
+                            if parsed and peer_id:
+                                await self._send_one_block(peer_id, parsed[0], parsed[1])
+                        elif "FILE_PROGRESS|" in body:
+                            try:
+                                prog_tail = body.split("FILE_PROGRESS|", 1)[1].strip()
+                                prog_parts = prog_tail.split("|")
+                                if len(prog_parts) >= 3:
+                                    prog_name = os.path.basename(prog_parts[0].strip())
+                                    received = int(prog_parts[2].strip())
+                                    peer_norm = self._normalize_peer_addr(
+                                        sess.peer_id or peer_id or ""
+                                    )
+                                    active = self._peer_active_outbound.get(peer_norm)
+                                    if received < 0 or not active or os.path.basename(active[0]) != prog_name:
+                                        continue
+                                    received = min(received, active[1])
+                                    self._peer_outbound_progress.setdefault(
+                                        peer_norm, {}
+                                    )[prog_name] = received
+                                    if active and os.path.basename(active[0]) == prog_name:
+                                        self._emit_file_event(
+                                            FileTransferInfo(
+                                                filename=active[0],
+                                                size=active[1],
+                                                received=received,
+                                                is_sending=True,
+                                                source_path=active[2],
+                                            )
+                                        )
+                            except Exception:
+                                pass
                         elif "FILE_ACK|" in body:
                             try:
                                 ack_payload = body.split("FILE_ACK|", 1)[1].strip()
@@ -12622,6 +13188,42 @@ class I2PChatCore:
                         elif "QUIT" in body:
                             self._emit_system("Peer requested disconnect.")
                             break
+                        elif "FILE_RESUME|" in body:
+                            tail = body.split("FILE_RESUME|", 1)[1]
+                            parts = tail.split("|")
+                            if len(parts) >= 2:
+                                try:
+                                    resume_name = parts[0].strip()
+                                    resume_off = int(parts[1].strip())
+                                except ValueError:
+                                    resume_name = ""
+                                    resume_off = -1
+                                if resume_name and resume_off > 0:
+                                    peer_route = peer_id or self._normalize_peer_addr(
+                                        self.current_peer_addr or ""
+                                    )
+                                    resume_path = (
+                                        self._peer_outgoing_file_paths.get(
+                                            peer_route, {}
+                                        ).get(resume_name)
+                                        or self._peer_outgoing_file_paths.get(
+                                            peer_route, {}
+                                        ).get(os.path.basename(resume_name))
+                                    )
+                                    if resume_path and os.path.isfile(resume_path):
+                                        asyncio.create_task(
+                                            self.send_file(
+                                                resume_path,
+                                                peer_address=peer_route,
+                                                start_offset=resume_off,
+                                                resume=True,
+                                            )
+                                        )
+                                    else:
+                                        self._emit_error(
+                                            f"Cannot resume unknown file: {resume_name}"
+                                        )
+                            continue
                         elif "ABORT_FILE" in body:
                             sess._transfer_aborted_by_peer = True
                             if sess.incoming_file and sess.incoming_info:
@@ -12794,7 +13396,12 @@ class I2PChatCore:
                         TransportState.DEGRADED, reason="tunnel-watch-error"
                     )
 
-            await asyncio.sleep(20)
+            delay = (
+                5
+                if self.session_manager.transport_state != TransportState.READY
+                else 20
+            )
+            await asyncio.sleep(delay)
 
 
 def _load_image(path: str, max_width: int = 80) -> Image.Image:

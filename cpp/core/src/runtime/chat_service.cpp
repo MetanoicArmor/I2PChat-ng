@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -48,6 +51,18 @@ bool is_seal_id(std::string_view id) {
         }
     }
     return true;
+}
+
+void remove_seal_sidecars(const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) {
+        return;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.path().extension() == ".sealstate") {
+            std::filesystem::remove(entry.path(), ec);
+        }
+    }
 }
 
 /// True when `file` is strictly inside `root` after resolving `.` and symlinks.
@@ -438,6 +453,22 @@ struct ChatService::Peer {
     /// One outgoing file/image transfer at a time; PeerLink outbox already
     /// serializes concurrent text frames with chunk writes.
     bool file_send_inflight = false;
+    std::filesystem::path last_outgoing_file_source;
+    std::string last_outgoing_file_name;
+    std::uint64_t last_outgoing_file_size = 0;
+    /// Bytes actually read and queued for this outbound file. FILE_RESUME
+    /// cannot ask for anything past this, and a finished send clears it.
+    std::uint64_t last_outgoing_bytes_sent = 0;
+    std::filesystem::file_time_type last_outgoing_mtime{};
+    bool last_outgoing_resumable = false;
+    /// Set when the local user aborts an outbound file. The send loop stops
+    /// reading on the next chunk.
+    bool outgoing_file_cancel = false;
+    /// Message id of the last outbound F/G offer on this peer (for queue ACK).
+    std::uint64_t last_file_offer_msg_id = 0;
+    /// Bytes the peer reported via FILE_PROGRESS for the active outbound file.
+    std::uint64_t outbound_peer_received = 0;
+    std::string outbound_peer_received_name;
 };
 
 std::string_view delivery_state_name(DeliveryState state) {
@@ -484,8 +515,12 @@ ChatService::ChatService(asio::any_io_executor executor, ChatServiceConfig confi
     }
 
     session::SessionManager::Callbacks callbacks;
-    callbacks.on_transport_state = [this](session::TransportState, session::TransportState to,
+    callbacks.on_transport_state = [this](session::TransportState from,
+                                         session::TransportState to,
                                          const std::string& reason) {
+        if (to == session::TransportState::Ready && from != session::TransportState::Ready) {
+            on_transport_ready(reason);
+        }
         if (events_.on_transport_state) {
             events_.on_transport_state(to, reason);
         }
@@ -565,6 +600,9 @@ asio::awaitable<void> ChatService::start() {
 
     emit_notice("session.starting", "user", {}, "Starting I2P session, please wait…");
     sam_ = std::make_shared<sam::SamSession>(executor_, config_.sam);
+    sam::SessionOptions options;
+    options.session_id = session_nickname(config_.profile);
+    options.options = config_.sam_options;
     try {
         if (identity_.destination_base64.empty()) {
             identity_ = co_await load_identity(*sam_, paths_, config_.profile_password);
@@ -577,10 +615,7 @@ asio::awaitable<void> ChatService::start() {
                 events_.on_contacts_changed();
             }
         }
-        sam::SessionOptions options;
-        options.session_id = session_nickname(config_.profile);
         options.destination = identity_.destination_base64;
-        options.options = config_.sam_options;
         co_await sam_->open(options);
     } catch (const std::exception& error) {
         sessions_.set_transport_state(session::TransportState::Failed, error.what());
@@ -594,6 +629,7 @@ asio::awaitable<void> ChatService::start() {
 
     sessions_.set_transport_state(session::TransportState::SamConnected,
                                   "sam-session-created");
+    sam_session_options_ = options;
     running_ = true;
     stopping_ = false;
 
@@ -673,6 +709,7 @@ asio::awaitable<void> ChatService::start() {
                     "Tunnels may still be building. Wait 1–2 min before connecting.");
         sessions_.set_transport_state(session::TransportState::Degraded, "tunnels-pending");
     }
+    asio::co_spawn(executor_, [this] { return sam_health_loop(); }, asio::detached);
 }
 
 asio::awaitable<void> ChatService::stop() {
@@ -695,8 +732,10 @@ asio::awaitable<void> ChatService::stop() {
         }
     }
     peers_.clear();
-    // Peers are gone, so no transfer still holds a secretstream state. The
-    // master key goes next: ciphertext already on disk cannot be opened again.
+    // A previous build left secretstream state next to sealed downloads.
+    // Remove those sidecars before the master key is wiped.
+    remove_seal_sidecars(config_.downloads_dir);
+    remove_seal_sidecars(config_.images_dir);
     if (seal_) {
         seal_->wipe();
     }
@@ -731,6 +770,14 @@ ChatService::Peer& ChatService::ensure_peer(const std::string& peer_addr) {
 ChatService::Peer* ChatService::find_peer(std::string_view peer_addr) {
     const auto found = peers_.find(std::string(peer_addr));
     return found == peers_.end() ? nullptr : found->second.get();
+}
+
+std::uint64_t ChatService::last_outbound_file_msg_id(std::string_view peer) const {
+    const auto found = peers_.find(std::string(peer));
+    if (found == peers_.end() || found->second == nullptr) {
+        return 0;
+    }
+    return found->second->last_file_offer_msg_id;
 }
 
 PeerLinkConfig ChatService::link_config(const std::string& peer_addr,
@@ -882,6 +929,96 @@ void ChatService::attach_link(Peer& peer, std::shared_ptr<PeerLink> link) {
     wire_transfers(peer);
 }
 
+asio::awaitable<void> ChatService::reconnect_sam_control() {
+    if (sam_reconnect_inflight_ || !sam_session_options_ || stopping_) {
+        co_return;
+    }
+    sam_reconnect_inflight_ = true;
+    struct ResetInflight {
+        ChatService* self;
+        ~ResetInflight() { self->sam_reconnect_inflight_ = false; }
+    } reset{this};
+
+    emit_notice("router.reconnecting", "user", {}, "Router is back. Reopening the SAM session…");
+    sessions_.set_transport_state(session::TransportState::WarmingTunnels, "sam-reconnect");
+    if (sam_) {
+        sam_->close();
+    }
+    sam_ = std::make_shared<sam::SamSession>(executor_, config_.sam);
+    try {
+        co_await sam_->open(*sam_session_options_);
+    } catch (const std::exception& error) {
+        sessions_.set_transport_state(session::TransportState::Failed, error.what());
+        co_return;
+    }
+    sessions_.set_transport_state(session::TransportState::SamConnected, "sam-reconnected");
+
+    bool tunnels_ready = false;
+    try {
+        (void)co_await sam_->naming_lookup(identity_.local_addr + ".b32.i2p");
+        tunnels_ready = true;
+    } catch (const std::exception&) {
+    }
+    sessions_.set_transport_state(tunnels_ready ? session::TransportState::Ready
+                                                : session::TransportState::Degraded,
+                                  tunnels_ready ? "tunnels-ready" : "tunnels-pending");
+}
+
+asio::awaitable<void> ChatService::sam_health_loop() {
+    while (running_ && !stopping_) {
+        asio::steady_timer wait(executor_);
+        wait.expires_after(std::chrono::seconds(5));
+        boost::system::error_code ignored;
+        co_await wait.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+        if (!running_ || stopping_) {
+            break;
+        }
+
+        const bool endpoint_up = co_await sam::probe_sam(
+            executor_, config_.sam, std::chrono::seconds(3));
+        const std::shared_ptr<sam::SamSession> sam = sam_;
+        const auto transport = sessions_.transport_state();
+
+        if (!endpoint_up) {
+            if (sam && sam->is_open()) {
+                sam->close();
+            }
+            if (transport != session::TransportState::Failed &&
+                transport != session::TransportState::Stopped) {
+                sessions_.set_transport_state(session::TransportState::Failed,
+                                              "sam-endpoint-unreachable");
+            }
+            continue;
+        }
+
+        if (!sam || !sam->is_open()) {
+            co_await reconnect_sam_control();
+            continue;
+        }
+
+        try {
+            (void)co_await sam->naming_lookup(identity_.local_addr + ".b32.i2p");
+            if (transport == session::TransportState::Failed ||
+                transport == session::TransportState::Degraded ||
+                transport == session::TransportState::SamConnected ||
+                transport == session::TransportState::WarmingTunnels) {
+                sessions_.set_transport_state(session::TransportState::Ready, "tunnel-health-ok");
+            }
+        } catch (const std::exception& error) {
+            const std::string what = error.what();
+            if (sam_transport_lost(what)) {
+                sam->close();
+                sessions_.set_transport_state(session::TransportState::Failed, what);
+                continue;
+            }
+            if (transport == session::TransportState::Ready) {
+                sessions_.set_transport_state(session::TransportState::Degraded,
+                                              "tunnel-health-timeout");
+            }
+        }
+    }
+}
+
 asio::awaitable<void> ChatService::accept_loop() {
     bool reported_router_loss = false;
     while (running_) {
@@ -912,7 +1049,7 @@ asio::awaitable<void> ChatService::accept_loop() {
         }
         if (accepted && reported_router_loss) {
             reported_router_loss = false;
-            sessions_.set_transport_state(session::TransportState::Ready, "router-back");
+            sessions_.set_transport_state(session::TransportState::SamConnected, "router-back");
         }
         if (!accepted) {
             if (!running_) {
@@ -1198,6 +1335,57 @@ void ChatService::disconnect_peer(std::string_view peer) {
     sessions_.on_disconnected(addr, "user-disconnect");
 }
 
+void ChatService::on_transport_ready(const std::string& reason) {
+    if (stopping_) {
+        return;
+    }
+    (void)reason;
+    for (const std::string& peer_id : sessions_.peer_ids()) {
+        const session::PeerTransport* pt = sessions_.find_peer(peer_id);
+        if (pt == nullptr) {
+            continue;
+        }
+        if (pt->state != session::PeerState::Connecting &&
+            pt->state != session::PeerState::Handshaking) {
+            continue;
+        }
+        if (Peer* peer = find_peer(peer_id);
+            peer != nullptr && live_link(peer->link.get(), sessions_, peer_id)) {
+            continue;
+        }
+        if (Peer* peer = find_peer(peer_id); peer != nullptr) {
+            if (peer->connect_waiter) {
+                peer->connect_waiter->cancel();
+            }
+            peer->connect_inflight = false;
+            peer->auto_reconnect_inflight = false;
+            if (peer->auto_reconnect) {
+                peer->auto_reconnect->cancel();
+                peer->auto_reconnect.reset();
+            }
+        }
+        sessions_.on_disconnected(peer_id, "transport-recovered", true);
+    }
+    for (auto& [addr, peer_ptr] : peers_) {
+        Peer& peer = *peer_ptr;
+        (void)addr;
+        if (peer.user_disconnected || !peer.had_secure) {
+            continue;
+        }
+        if (live_link(peer.link.get(), sessions_, peer.addr)) {
+            peer.auto_attempt = 0;
+            continue;
+        }
+        peer.auto_attempt = 0;
+        peer.auto_reconnect_inflight = false;
+        if (peer.auto_reconnect) {
+            peer.auto_reconnect->cancel();
+            peer.auto_reconnect.reset();
+        }
+        schedule_auto_reconnect(peer, true);
+    }
+}
+
 void ChatService::schedule_auto_reconnect(Peer& peer, bool immediate) {
     if (stopping_ || !peer.had_secure || peer.user_disconnected || peer.auto_reconnect ||
         peer.auto_reconnect_inflight) {
@@ -1308,6 +1496,7 @@ void ChatService::on_established(PeerLink& link) {
     emit_notice("peer.secure", "peer_state", addr,
                 "Secure channel with " + addr.substr(0, 16) + "… established");
     offer_blindbox_root(addr);
+    try_request_incoming_file_resume(addr);
 }
 
 void ChatService::offer_blindbox_root(const std::string& peer_addr) {
@@ -1447,12 +1636,78 @@ void ChatService::on_signal(const std::string& peer_addr, const protocol::Signal
             return;
         case protocol::SignalKind::RejectFile:
             emit_system(peer_addr.substr(0, 16) + "… declined " + signal.name);
+            if (peer != nullptr) {
+                peer->outgoing_file_cancel = true;
+                peer->last_outgoing_resumable = false;
+                peer->last_outgoing_file_source.clear();
+                peer->last_outgoing_bytes_sent = 0;
+            }
             return;
         case protocol::SignalKind::AbortFile:
             if (peer != nullptr && peer->incoming) {
                 peer->incoming->on_signal(signal);
             }
+            if (peer != nullptr) {
+                peer->outgoing_file_cancel = true;
+                peer->last_outgoing_resumable = false;
+                peer->last_outgoing_file_source.clear();
+                peer->last_outgoing_bytes_sent = 0;
+            }
             return;
+        case protocol::SignalKind::FileProgress: {
+            if (peer == nullptr || signal.name.empty()) {
+                return;
+            }
+            peer->outbound_peer_received_name = signal.name;
+            peer->outbound_peer_received = signal.byte_offset;
+            if (events_.on_transfer && !peer->last_outgoing_file_name.empty() &&
+                peer->last_outgoing_file_name == signal.name) {
+                transfer::Progress progress;
+                progress.name = signal.name;
+                progress.size = peer->last_outgoing_file_size;
+                progress.transferred =
+                    peer->last_outgoing_file_size == 0
+                        ? signal.byte_offset
+                        : std::min(peer->last_outgoing_file_size, signal.byte_offset);
+                progress.direction = transfer::Direction::Outgoing;
+                progress.outcome = transfer::Outcome::Active;
+                events_.on_transfer(peer_addr, progress);
+            }
+            return;
+        }
+        case protocol::SignalKind::FileResume: {
+            if (peer == nullptr || signal.name.empty()) {
+                return;
+            }
+            const std::filesystem::path source = peer->last_outgoing_file_source;
+            const std::uint64_t offset = signal.byte_offset;
+            if (!peer->last_outgoing_resumable || source.empty() ||
+                peer->last_outgoing_file_name != signal.name || offset == 0 ||
+                offset > peer->last_outgoing_bytes_sent ||
+                offset >= peer->last_outgoing_file_size) {
+                emit_error("Cannot resume file: source no longer available.");
+                return;
+            }
+            std::error_code time_ec;
+            std::error_code size_ec;
+            const auto mtime = std::filesystem::last_write_time(source, time_ec);
+            const auto size_now = std::filesystem::file_size(source, size_ec);
+            if (time_ec || size_ec || size_now != peer->last_outgoing_file_size ||
+                mtime != peer->last_outgoing_mtime) {
+                peer->last_outgoing_resumable = false;
+                peer->last_outgoing_file_source.clear();
+                emit_error("Cannot resume file: source changed.");
+                return;
+            }
+            asio::co_spawn(
+                executor_,
+                [this, peer_addr, source = std::move(source), offset]() -> asio::awaitable<void> {
+                    (void)co_await send_file_resume(peer_addr, source, offset);
+                    co_return;
+                },
+                asio::detached);
+            return;
+        }
         case protocol::SignalKind::Quit:
             if (peer != nullptr && peer->link) {
                 peer->link->close("peer sent QUIT");
@@ -1685,6 +1940,15 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
         }
     }
     target->file_send_inflight = true;
+    if (target->outgoing_file_cancel) {
+        target->outgoing_file_cancel = false;
+        target->file_send_inflight = false;
+        target->last_outgoing_resumable = false;
+        target->last_outgoing_file_source.clear();
+        target->last_outgoing_bytes_sent = 0;
+        emit_system("File transfer cancelled");
+        co_return false;
+    }
 
     std::optional<transfer::OutgoingTransfer> outgoing;
     const std::filesystem::path source = path;
@@ -1698,8 +1962,21 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
         emit_error(std::string("cannot send that file: ") + error.what());
         co_return false;
     }
+    std::error_code time_ec;
+    std::error_code size_ec;
+    const auto mtime = std::filesystem::last_write_time(source, time_ec);
+    const auto size_now = std::filesystem::file_size(source, size_ec);
+    target->last_outgoing_file_source = source;
+    target->last_outgoing_file_name = outgoing->name();
+    target->last_outgoing_file_size = outgoing->size();
+    target->last_outgoing_bytes_sent = 0;
+    target->last_outgoing_mtime = mtime;
+    target->last_outgoing_resumable = !time_ec && !size_ec && size_now == outgoing->size();
+    target->outbound_peer_received = 0;
+    target->outbound_peer_received_name.clear();
 
     const std::uint64_t msg_id = next_msg_id();
+    target->last_file_offer_msg_id = msg_id;
     if (!avatar_wire) {
         storage::HistoryEntry entry;
         entry.kind = "out";
@@ -1722,7 +1999,7 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
     // socket. Text, ACKs and pings are high priority and leave before the next
     // burst, instead of sitting behind the rest of the file inside i2pd.
     constexpr std::size_t kFileOutboxWindow = 4;
-    while (std::optional<transfer::Frame> next = outgoing->next()) {
+    while (!stopping_) {
         Peer* still = find_peer(peer_addr);
         if (still == nullptr || still->link == nullptr || still->link->closed()) {
             if (Peer* done = find_peer(peer_addr); done != nullptr) {
@@ -1731,6 +2008,14 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
             update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "connection dropped");
             emit_error("Connection dropped mid-transfer.");
             co_return false;
+        }
+        if (stop_outgoing_if_cancelled(peer_addr, *outgoing)) {
+            update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "cancelled");
+            co_return false;
+        }
+        std::optional<transfer::Frame> next = outgoing->next();
+        if (!next) {
+            break;
         }
         while (!still->link->closed() &&
                still->link->normal_outbox_depth() >= kFileOutboxWindow && !stopping_) {
@@ -1748,45 +2033,85 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
                 emit_error("Connection dropped mid-transfer.");
                 co_return false;
             }
+            if (stop_outgoing_if_cancelled(peer_addr, *outgoing)) {
+                update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "cancelled");
+                co_return false;
+            }
         }
         still->link->send_text(next->type, next->body, next_msg_id());
+        still->last_outgoing_bytes_sent = outgoing->sent();
         if (events_.on_transfer) {
-            events_.on_transfer(peer_addr, outgoing->progress());
+            transfer::Progress progress = outgoing->progress();
+            progress.size = outgoing->size();
+            if (still->outbound_peer_received_name == progress.name &&
+                still->outbound_peer_received > 0) {
+                progress.transferred =
+                    std::min(outgoing->size(), still->outbound_peer_received);
+            }
+            events_.on_transfer(peer_addr, progress);
         }
         asio::steady_timer breath(executor_);
         breath.expires_after(std::chrono::milliseconds(0));
         boost::system::error_code ignored;
         co_await breath.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
     }
-    if (Peer* tail = find_peer(peer_addr); tail != nullptr && tail->link != nullptr) {
-        while (!tail->link->closed() && tail->link->normal_outbox_depth() > 0 && !stopping_) {
-            asio::steady_timer pause(executor_);
-            pause.expires_after(std::chrono::milliseconds(5));
-            boost::system::error_code ignored;
-            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
-            tail = find_peer(peer_addr);
-            if (tail == nullptr || tail->link == nullptr) {
-                break;
-            }
+    Peer* tail = find_peer(peer_addr);
+    if (tail == nullptr || tail->link == nullptr) {
+        update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "connection dropped");
+        emit_error("Connection dropped mid-transfer.");
+        if (Peer* done = find_peer(peer_addr); done != nullptr) {
+            done->file_send_inflight = false;
         }
+        co_return false;
+    }
+    const bool flushed = co_await tail->link->wait_outbox_idle();
+    if (!flushed || outgoing->sent() != outgoing->size()) {
+        update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "outbox flush");
+        emit_error("Connection dropped mid-transfer.");
+        if (Peer* done = find_peer(peer_addr); done != nullptr) {
+            done->file_send_inflight = false;
+        }
+        co_return false;
     }
     if (events_.on_transfer) {
         events_.on_transfer(peer_addr, outgoing->progress(transfer::Outcome::Completed));
     }
     if (Peer* done = find_peer(peer_addr); done != nullptr) {
         done->file_send_inflight = false;
+        done->last_outgoing_resumable = false;
+        done->last_outgoing_file_source.clear();
+        done->last_outgoing_bytes_sent = 0;
     }
     co_return true;
 }
 
-asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem::path path) {
+void ChatService::try_request_incoming_file_resume(const std::string& peer_addr) {
+    Peer* peer = find_peer(peer_addr);
+    if (peer == nullptr || peer->link == nullptr || !peer->link->secure() ||
+        peer->incoming == nullptr) {
+        return;
+    }
+    const auto request = peer->incoming->file_resume_request();
+    if (!request) {
+        return;
+    }
+    if (!peer->incoming->arm_file_receive_for_resume()) {
+        emit_error("Cannot reopen the partial file for resume.");
+        return;
+    }
+    peer->link->send_signal(
+        protocol::build_file_resume(request->first, request->second), next_msg_id());
+    emit_system("Requested file resume for " + request->first + " from " +
+                std::to_string(request->second) + " bytes");
+}
+
+asio::awaitable<bool> ChatService::send_file_resume(std::string peer, std::filesystem::path path,
+                                                    std::uint64_t offset) {
     const std::string peer_addr = std::string(sam::normalize_peer_address(peer));
     Peer* target = find_peer(peer_addr);
     if (target == nullptr || target->link == nullptr || !target->link->secure()) {
-        emit_error("Images can only be sent over a live connection.");
         co_return false;
     }
-
     while (target->file_send_inflight && !stopping_) {
         asio::steady_timer wait(executor_);
         wait.expires_after(std::chrono::milliseconds(20));
@@ -1794,47 +2119,60 @@ asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem:
         co_await wait.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
         target = find_peer(peer_addr);
         if (target == nullptr || target->link == nullptr || !target->link->secure()) {
-            emit_error("Images can only be sent over a live connection.");
             co_return false;
         }
     }
-    target->file_send_inflight = true;
-
-    std::optional<transfer::OutgoingTransfer> outgoing;
-    const std::filesystem::path source = path;
-    try {
-        outgoing.emplace(std::move(path), true);
-    } catch (const std::exception& error) {
-        target->file_send_inflight = false;
-        emit_error(std::string("cannot send that image: ") + error.what());
+    std::error_code time_ec;
+    std::error_code size_ec;
+    const auto mtime = std::filesystem::last_write_time(path, time_ec);
+    const auto size_now = std::filesystem::file_size(path, size_ec);
+    if (!target->last_outgoing_resumable || target->last_outgoing_file_source != path ||
+        offset == 0 || offset > target->last_outgoing_bytes_sent ||
+        offset >= target->last_outgoing_file_size || time_ec || size_ec ||
+        size_now != target->last_outgoing_file_size || mtime != target->last_outgoing_mtime) {
+        emit_error("Cannot resume file: source no longer available.");
         co_return false;
     }
-
-    const std::uint64_t msg_id = next_msg_id();
-    storage::HistoryEntry entry;
-    entry.kind = "out";
-    entry.text = "[image] " + source.string();
-    entry.ts = storage::now_iso8601_utc();
-    entry.message_id = std::to_string(msg_id);
-    entry.delivery_state = "sent";
-    entry.delivery_route = "live";
-    append_history(peer_addr, entry);
-    sessions_.register_inflight(peer_addr, msg_id);
-    if (events_.on_delivery) {
-        events_.on_delivery(DeliveryReport{peer_addr, msg_id, DeliveryState::Sent, "live", "sent"});
+    target->file_send_inflight = true;
+    if (target->outgoing_file_cancel) {
+        target->outgoing_file_cancel = false;
+        target->file_send_inflight = false;
+        target->last_outgoing_resumable = false;
+        target->last_outgoing_file_source.clear();
+        target->last_outgoing_bytes_sent = 0;
+        emit_system("File transfer cancelled");
+        co_return false;
     }
+    const std::filesystem::path source = path;
+    std::optional<transfer::OutgoingTransfer> outgoing;
+    try {
+        outgoing.emplace(std::move(path), false, 4096, offset);
+    } catch (const std::exception& error) {
+        target->file_send_inflight = false;
+        emit_error(std::string("cannot resume that file: ") + error.what());
+        co_return false;
+    }
+    target->last_outgoing_file_source = source;
+    target->last_outgoing_file_name = outgoing->name();
+    emit_system("Resuming file " + outgoing->name() + " from " + std::to_string(offset) +
+                " bytes");
 
-    const transfer::Frame header = outgoing->header();
-    target->link->send_text(header.type, header.body, msg_id);
     constexpr std::size_t kFileOutboxWindow = 4;
-    while (std::optional<transfer::Frame> next = outgoing->next()) {
+    while (!stopping_) {
         Peer* still = find_peer(peer_addr);
         if (still == nullptr || still->link == nullptr || still->link->closed()) {
             if (Peer* done = find_peer(peer_addr); done != nullptr) {
                 done->file_send_inflight = false;
             }
-            update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live", "connection dropped");
+            emit_error("Connection dropped mid-transfer.");
             co_return false;
+        }
+        if (stop_outgoing_if_cancelled(peer_addr, *outgoing)) {
+            co_return false;
+        }
+        std::optional<transfer::Frame> next = outgoing->next();
+        if (!next) {
+            break;
         }
         while (!still->link->closed() &&
                still->link->normal_outbox_depth() >= kFileOutboxWindow && !stopping_) {
@@ -1847,36 +2185,80 @@ asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem:
                 if (Peer* done = find_peer(peer_addr); done != nullptr) {
                     done->file_send_inflight = false;
                 }
-                update_delivery(peer_addr, msg_id, DeliveryState::Failed, "live",
-                                "connection dropped");
+                emit_error("Connection dropped mid-transfer.");
+                co_return false;
+            }
+            if (stop_outgoing_if_cancelled(peer_addr, *outgoing)) {
                 co_return false;
             }
         }
         still->link->send_text(next->type, next->body, next_msg_id());
+        still->last_outgoing_bytes_sent = outgoing->sent();
+        if (events_.on_transfer) {
+            events_.on_transfer(peer_addr, outgoing->progress());
+        }
         asio::steady_timer breath(executor_);
         breath.expires_after(std::chrono::milliseconds(0));
         boost::system::error_code ignored;
         co_await breath.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
     }
-    if (Peer* tail = find_peer(peer_addr); tail != nullptr && tail->link != nullptr) {
-        while (!tail->link->closed() && tail->link->normal_outbox_depth() > 0 && !stopping_) {
-            asio::steady_timer pause(executor_);
-            pause.expires_after(std::chrono::milliseconds(5));
-            boost::system::error_code ignored;
-            co_await pause.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
-            tail = find_peer(peer_addr);
-            if (tail == nullptr || tail->link == nullptr) {
-                break;
-            }
+    Peer* tail = find_peer(peer_addr);
+    if (tail == nullptr || tail->link == nullptr) {
+        if (Peer* done = find_peer(peer_addr); done != nullptr) {
+            done->file_send_inflight = false;
         }
+        co_return false;
+    }
+    const bool flushed = co_await tail->link->wait_outbox_idle();
+    if (!flushed || outgoing->sent() != outgoing->size()) {
+        emit_error("Connection dropped mid-transfer.");
+        if (Peer* done = find_peer(peer_addr); done != nullptr) {
+            done->file_send_inflight = false;
+        }
+        co_return false;
     }
     if (events_.on_transfer) {
         events_.on_transfer(peer_addr, outgoing->progress(transfer::Outcome::Completed));
     }
     if (Peer* done = find_peer(peer_addr); done != nullptr) {
         done->file_send_inflight = false;
+        done->last_outgoing_resumable = false;
+        done->last_outgoing_file_source.clear();
+        done->last_outgoing_bytes_sent = 0;
     }
     co_return true;
+}
+
+asio::awaitable<bool> ChatService::send_image(std::string peer, std::filesystem::path path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        emit_error("cannot send that image: unreadable");
+        co_return false;
+    }
+    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const Bytes bytes(raw.begin(), raw.end());
+    const Bytes stripped = transfer::strip_image_metadata(ByteView(bytes));
+    if (!transfer::detect_inline_image_format(ByteView(stripped))) {
+        emit_error("cannot send that image: unsupported format");
+        co_return false;
+    }
+    if (stripped.size() > transfer::kMaxImageSize) {
+        emit_error("cannot send that image: too large");
+        co_return false;
+    }
+    const std::string name = transfer::sanitize_filename(path.filename().string());
+    const std::filesystem::path dest = config_.images_dir / "out" / name;
+    std::error_code mkdir_error;
+    std::filesystem::create_directories(dest.parent_path(), mkdir_error);
+    std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(stripped.data()),
+              static_cast<std::streamsize>(stripped.size()));
+    if (!out) {
+        emit_error("cannot send that image: cannot stage file");
+        co_return false;
+    }
+    out.close();
+    co_return co_await send_file(std::move(peer), dest);
 }
 
 bool ChatService::complete_deferred_trust(std::string_view peer, bool accept) {
@@ -1903,7 +2285,29 @@ bool ChatService::send_signal(std::string_view peer, std::string_view signal_pay
         target->link->closed()) {
         return false;
     }
+    if (signal_payload.find("ABORT_FILE") != std::string_view::npos) {
+        target->outgoing_file_cancel = true;
+        target->last_outgoing_resumable = false;
+        target->last_outgoing_file_source.clear();
+        target->last_outgoing_bytes_sent = 0;
+    }
     target->link->send_signal(signal_payload, next_msg_id());
+    return true;
+}
+
+bool ChatService::stop_outgoing_if_cancelled(const std::string& peer_addr,
+                                            transfer::OutgoingTransfer& outgoing) {
+    Peer* peer = find_peer(peer_addr);
+    if (peer == nullptr || !peer->outgoing_file_cancel) {
+        return false;
+    }
+    outgoing.cancel();
+    peer->outgoing_file_cancel = false;
+    peer->file_send_inflight = false;
+    peer->last_outgoing_resumable = false;
+    peer->last_outgoing_file_source.clear();
+    peer->last_outgoing_bytes_sent = 0;
+    emit_system("File transfer cancelled");
     return true;
 }
 

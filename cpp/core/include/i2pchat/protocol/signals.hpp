@@ -33,6 +33,10 @@ enum class SignalKind {
     RejectFile,
     /// Either side abandoned the transfer in progress: `ABORT_FILE`.
     AbortFile,
+    /// Receiver asks sender to continue a partial file: `FILE_RESUME|<name>|<offset>`.
+    FileResume,
+    /// Receiver confirms bytes persisted: `FILE_PROGRESS|<basename>|<msg_id>|<received>`.
+    FileProgress,
     /// Graceful disconnect: `QUIT`.
     Quit,
     /// New pairwise BlindBox root: `BLINDBOX_ROOT|<epoch>|<root_hex>`.
@@ -64,6 +68,8 @@ struct Signal {
     std::string group_id;
     /// The message id an ACK refers to.
     std::uint64_t message_id = 0;
+    /// Byte offset for FILE_RESUME.
+    std::uint64_t byte_offset = 0;
     /// Root epoch for the pairwise signals, group epoch for the group ones.
     std::uint64_t epoch = 0;
     /// Root epoch inside a group signal.
@@ -93,6 +99,11 @@ struct Signal {
                                           std::uint64_t message_id);
 [[nodiscard]] std::string build_reject_file(std::string_view filename);
 [[nodiscard]] std::string build_abort_file();
+[[nodiscard]] std::string build_file_resume(std::string_view filename,
+                                            std::uint64_t byte_offset);
+[[nodiscard]] std::string build_file_progress(std::string_view filename,
+                                              std::uint64_t message_id,
+                                              std::uint64_t received_bytes);
 [[nodiscard]] std::string build_avatar_request();
 [[nodiscard]] std::string build_quit();
 [[nodiscard]] std::string build_blindbox_root(std::uint64_t epoch, ByteView root_secret);

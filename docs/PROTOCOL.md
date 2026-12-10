@@ -227,6 +227,12 @@ Examples include:
 - `IMG_ACK|...`
 - `ABORT_FILE`
 - `REJECT_FILE`
+- `FILE_RESUME|<basename>|<byte_offset>` — receiver asks sender to continue a
+  partial file transfer without resending `F`; sender resumes `D` chunks from
+  the offset (Python and C++ cores; basename and original size must match)
+- `FILE_PROGRESS|<basename>|<msg_id>|<received_bytes>` — receiver reports bytes
+  durably written during an in-flight `F`/`D`/`E` transfer so the sender UI can
+  show progress confirmed by the peer (throttled like local progress ticks)
 - BlindBox root synchronization signals
 
 These signal payloads are parsed in the live core and tied back to `MSG_ID`,
@@ -289,19 +295,31 @@ Related implementation:
 
 ## Image transfer
 
-There are two image-related modes:
+Pictures are ordinary files. A current sender strips metadata locally, then uses
+the file flow (`F` / `D` / `E` / `FILE_ACK`). The receiver stores the bytes like
+any other file and may preview them when the name or magic bytes are PNG, JPEG,
+or WebP.
 
-1. **inline binary image transfer**
-2. **rendered image lines** (text-rendered modes such as braille / bw)
+Legacy peers may still send `G` frames ending in `__IMG_END__` and `IMG_ACK`.
+Those are accepted on receive and are not used for new sends.
 
-Supported regular image formats:
+Text-rendered images (braille / black-and-white lines, frame type `I`) stay a
+separate text mode. They are not binary pictures.
 
-- PNG
-- JPEG
-- WebP
+## Block file transfer
 
-Images follow the same general secure-channel guarantees as other encrypted live
-traffic, with additional local validation on size, dimensions, and format.
+Optional, negotiated with `CAPS|blocks=1` after the secure channel is up. A peer
+that never sends `CAPS` keeps the `F`/`D`/`E` flow.
+
+- `BLOCK_MANIFEST|<file_id>|<name>|<size>|<block_size>|<block_count>`
+- `K` frame body: `<file_id>|<index>|<base64 chunk>`
+- `BLOCK_WANT|<file_id>|<index>` — receiver or another group member asks for one
+  block. Anyone who still has the source may answer with a `K` frame.
+- Completion is still `FILE_ACK|<name>|<msg_id>`.
+
+`file_id` is a hex token chosen by the sender. Block size is 32768 bytes except
+the last block. This is the path for resume by missing index and for group
+members to fill gaps from each other instead of the original sender only.
 
 ## BlindBox offline-delivery protocol
 

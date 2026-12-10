@@ -82,7 +82,13 @@ class ReadinessTracker:
 
     def _refresh_issue(self, router_settings: Any, bundled_manager: Any, core: Any) -> None:
         if router_settings.backend != "bundled":
-            if self.start_error is None:
+            host = router_settings.system_sam_host
+            port = int(router_settings.system_sam_port)
+            if not is_tcp_open(host, port):
+                self.issue = diagnose_system_router(
+                    host, port, sam_reachable=False
+                )
+            elif self.start_error is None:
                 self.issue = None
             return
         if bundled_manager is None:
@@ -137,8 +143,10 @@ class ReadinessTracker:
             )
             if not started:
                 router_state = STATE_FAILED
-            elif active_sam is not None:
+            elif active_sam is not None and is_tcp_open(active_sam[0], int(active_sam[1])):
                 router_state = STATE_OK
+            elif started:
+                router_state = STATE_FAILED
             else:
                 router_state = STATE_PENDING
         sam_value = f"{active_sam[0]}:{active_sam[1]}" if active_sam else ""
@@ -159,7 +167,11 @@ class ReadinessTracker:
         my_addr = ""
         if core is not None and getattr(core, "my_dest", None) is not None:
             my_addr = str(core.my_dest.base32) + ".b32.i2p"
-        addr_state = STATE_OK if my_addr else (STATE_FAILED if not started else STATE_PENDING)
+        addr_state = (
+            STATE_OK
+            if my_addr and transport in ("ready", "degraded")
+            else (STATE_FAILED if transport == "failed" or not started else STATE_PENDING)
+        )
         bb_state, bb_value = STATE_OFF, ""
         if core is not None:
             try:

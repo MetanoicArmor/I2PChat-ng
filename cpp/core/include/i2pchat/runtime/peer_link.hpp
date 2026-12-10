@@ -4,6 +4,7 @@
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -117,6 +118,13 @@ public:
     [[nodiscard]] std::size_t normal_outbox_depth() const noexcept {
         return outbox_normal_.size();
     }
+    /// True while frames are queued or a socket write is in flight.
+    [[nodiscard]] bool outbox_pending() const noexcept {
+        return writing_.load(std::memory_order_acquire) || !outbox_high_.empty() ||
+               !outbox_normal_.empty();
+    }
+    /// Wait until the outbox is fully drained or the link closes.
+    [[nodiscard]] asio::awaitable<bool> wait_outbox_idle();
 
     /// Steady-clock time of the last byte received, for staleness checks.
     [[nodiscard]] std::chrono::steady_clock::time_point last_seen() const noexcept {
@@ -157,7 +165,7 @@ private:
     std::uint64_t next_keepalive_id_ = 1;
     bool started_ = false;
     bool closed_ = false;
-    bool writing_ = false;
+    std::atomic<bool> writing_{false};
 };
 
 }  // namespace i2pchat::runtime

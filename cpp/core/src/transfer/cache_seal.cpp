@@ -2,7 +2,9 @@
 
 #include <sodium.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <optional>
@@ -15,7 +17,13 @@ namespace i2pchat::transfer {
 namespace {
 
 constexpr std::string_view kMagic = "I2PCSEAL1";
+constexpr std::size_t kKeyTagBytes = 32;
 constexpr std::uint32_t kMaxCipherChunk = 8u * 1024u * 1024u;
+
+bool key_tag(ByteView key, unsigned char out[kKeyTagBytes]) {
+    return crypto_generichash(out, kKeyTagBytes, key.data(), static_cast<unsigned long long>(key.size()),
+                              nullptr, 0) == 0;
+}
 
 void write_u32_be(std::ostream& out, std::uint32_t value) {
     const unsigned char bytes[4] = {
@@ -56,6 +64,29 @@ public:
             return false;
         }
         return emit(ByteView(cipher.data(), static_cast<std::size_t>(clen)));
+    }
+
+    bool checkpoint(Bytes& out, ByteView key) override {
+        if (!open_ || key.size() != crypto_secretstream_xchacha20poly1305_KEYBYTES) {
+            return false;
+        }
+        out_.flush();
+        if (!out_) {
+            return false;
+        }
+        unsigned char tag[kKeyTagBytes];
+        unsigned char raw[sizeof(crypto_secretstream_xchacha20poly1305_state)];
+        if (!key_tag(key, tag)) {
+            sodium_memzero(tag, sizeof tag);
+            return false;
+        }
+        std::memset(raw, 0, sizeof raw);
+        std::memcpy(raw, &state_, std::min(sizeof raw, sizeof state_));
+        out.assign(tag, tag + sizeof tag);
+        out.insert(out.end(), raw, raw + sizeof raw);
+        sodium_memzero(tag, sizeof tag);
+        sodium_memzero(raw, sizeof raw);
+        return true;
     }
 
     bool finish() override {
@@ -144,6 +175,38 @@ std::unique_ptr<CacheSink> open_sealed_writer(const std::filesystem::path& path,
     out.write(kMagic.data(), static_cast<std::streamsize>(kMagic.size()));
     out.write(reinterpret_cast<const char*>(header), sizeof header);
     if (!out) {
+        sodium_memzero(&state, sizeof state);
+        return nullptr;
+    }
+    auto writer = std::make_unique<SealedWriter>(std::move(out), state);
+    sodium_memzero(&state, sizeof state);
+    return writer;
+}
+
+std::unique_ptr<CacheSink> open_sealed_writer_resume(const std::filesystem::path& path,
+                                                    ByteView key,
+                                                    ByteView checkpoint) {
+    constexpr std::size_t kStateBytes = sizeof(crypto_secretstream_xchacha20poly1305_state);
+    if (key.size() != crypto_secretstream_xchacha20poly1305_KEYBYTES ||
+        checkpoint.size() != kKeyTagBytes + kStateBytes) {
+        return nullptr;
+    }
+    unsigned char tag[kKeyTagBytes];
+    unsigned char expect[kKeyTagBytes];
+    std::memcpy(tag, checkpoint.data(), sizeof tag);
+    const bool tag_ok = key_tag(key, expect) && sodium_memcmp(tag, expect, sizeof tag) == 0;
+    sodium_memzero(tag, sizeof tag);
+    sodium_memzero(expect, sizeof expect);
+    if (!tag_ok) {
+        return nullptr;
+    }
+    unsigned char raw[kStateBytes];
+    std::memcpy(raw, checkpoint.data() + kKeyTagBytes, sizeof raw);
+    crypto_secretstream_xchacha20poly1305_state state{};
+    std::memcpy(&state, raw, std::min(sizeof state, sizeof raw));
+    sodium_memzero(raw, sizeof raw);
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    if (!out.is_open()) {
         sodium_memzero(&state, sizeof state);
         return nullptr;
     }

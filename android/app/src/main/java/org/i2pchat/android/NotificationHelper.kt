@@ -15,9 +15,12 @@ object NotificationHelper {
     const val MESSAGE_CHANNEL = "i2pchat_messages"
     const val TRUST_CHANNEL = "i2pchat_trust"
     const val CALL_CHANNEL = "i2pchat_call"
+    const val AUDIO_CHANNEL = "i2pchat_audio"
     const val ROUTER_ID = 41
     const val CHAT_ID = 42
     const val CALL_ID = 43
+    const val AUDIO_PLAYBACK_ID = 45
+    const val EXTERNAL_ROUTER_LOST_ID = 46
 
     fun init(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -57,6 +60,13 @@ object NotificationHelper {
             ).apply {
                 enableVibration(true)
             },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                AUDIO_CHANNEL,
+                context.getString(R.string.audio_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
         )
     }
 
@@ -166,6 +176,43 @@ object NotificationHelper {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(messageNotificationId(peer), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun notifyExternalRouterLost(context: Context, endpoint: String) {
+        val reconnect = PendingIntent.getActivity(
+            context,
+            50,
+            openApp(context).putExtra("reconnect_router", true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, MESSAGE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle(context.getString(R.string.notify_router_lost_title))
+            .setContentText(context.getString(R.string.notify_router_lost_body, endpoint))
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(context.getString(R.string.notify_router_lost_body, endpoint)),
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(reconnect)
+            .addAction(
+                0,
+                context.getString(R.string.action_reconnect_router),
+                reconnect,
+            )
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(EXTERNAL_ROUTER_LOST_ID, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelExternalRouterLost(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(EXTERNAL_ROUTER_LOST_ID)
         } catch (_: SecurityException) {
         }
     }

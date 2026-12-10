@@ -1049,6 +1049,22 @@ Java_org_i2pchat_android_NativeEngine_nativeSendOfflineText(JNIEnv* env, jclass,
     }
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_i2pchat_android_NativeEngine_nativeLastOutboundFileMsgId(JNIEnv* env, jclass,
+                                                                jstring j_peer) {
+    if (!g_engine.service) {
+        return utf8_to_jstring(env, "");
+    }
+    const std::string peer = jstring_to_utf8(env, j_peer);
+    try {
+        const std::uint64_t id =
+            g_engine.on_core<std::uint64_t>([peer] { return g_engine.service->last_outbound_file_msg_id(peer); });
+        return utf8_to_jstring(env, id == 0 ? "" : std::to_string(id));
+    } catch (...) {
+        return utf8_to_jstring(env, "");
+    }
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_i2pchat_android_NativeEngine_nativeSendFile(JNIEnv* env, jclass, jstring j_peer,
                                                     jstring j_path, jboolean image) {

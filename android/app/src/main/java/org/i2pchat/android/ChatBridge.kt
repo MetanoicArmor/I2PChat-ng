@@ -367,6 +367,8 @@ data class ChatUiState(
     val fileOffer: FileOfferPrompt? = null,
     /** Active / recently finished file transfers keyed for UI updates. */
     val transfers: List<TransferProgressUi> = emptyList(),
+    /** Outgoing file pick queue for the open chat (sequential send + ACK gate). */
+    val fileSendQueue: FileSendQueueUi = FileSendQueueUi(),
     val error: String = "",
     val theme: String = "dark",
     val router: RouterPrefs = RouterPrefs().normalized(),
@@ -381,12 +383,14 @@ data class ChatUiState(
     val avatarEpoch: Long = 0,
     /** Cold-start auto-resume of the last unlocked profile is in flight. */
     val resuming: Boolean = false,
+    /** Wall-clock ms when the next external-router probe runs (for Status countdown). */
+    val routerNextProbeAtMs: Long = 0L,
 ) {
     val conversations: List<ContactUi>
         get() = sortConversations(groups + contacts)
 
     val tunnelsReady: Boolean
-        get() = running && transport == "ready"
+        get() = running && transport == "ready" && samReady
 
     /** secure / connecting / offline for the contact badge. */
     fun peerLink(addr: String): String {
@@ -419,10 +423,61 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     private val dialingPeers = mutableSetOf<String>()
     /** Peers the user hung up on; ignore late auto-reconnect "connecting" events. */
     private val hungUpPeers = mutableSetOf<String>()
+    private val outboundQueueHydrated = mutableSetOf<String>()
 
     /** Where the running engine writes pictures and files; null until it has started. */
     @Volatile private var activeImagesDir: File? = null
     @Volatile private var activeFilesDir: File? = null
+
+    private fun outboundQueueStore(peer: String): File {
+        val dir = File(appRoot, "outbound_queues").apply { mkdirs() }
+        return File(dir, "${peer.hashCode()}.json")
+    }
+
+    private fun persistOutboundQueue(peer: String, items: List<OutboundFileQueueItem>) {
+        if (peer.isBlank()) return
+        val pending = items.filter { it.state == FileQueueState.Pending }
+        val file = outboundQueueStore(peer)
+        if (pending.isEmpty()) {
+            file.delete()
+            return
+        }
+        val arr = JSONArray()
+        for (it in pending) {
+            arr.put(
+                JSONObject()
+                    .put("localPath", it.localPath)
+                    .put("displayName", it.displayName)
+                    .put("sizeBytes", it.sizeBytes)
+                    .put("image", it.image),
+            )
+        }
+        file.writeText(JSONObject().put("items", arr).toString())
+    }
+
+    private fun loadOutboundQueue(peer: String): List<OutboundFileQueueItem> {
+        if (peer.isBlank()) return emptyList()
+        val file = outboundQueueStore(peer)
+        if (!file.isFile) return emptyList()
+        val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val path = o.optString("localPath")
+                val copied = File(path)
+                if (!copied.isFile) continue
+                add(
+                    OutboundFileQueueItem(
+                        localPath = path,
+                        displayName = o.optString("displayName", copied.name),
+                        sizeBytes = o.optLong("sizeBytes", copied.length()),
+                        image = o.optBoolean("image"),
+                    ),
+                )
+            }
+        }
+    }
 
     val callController = CallController(
         appContext = getApplication(),
@@ -432,6 +487,58 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         tunnelLength = { _state.value.router.tunnelLength },
         sendSignal = { peer, signal ->
             NativeEngine.available && NativeEngine.nativeSendSignal(peer, signal)
+        },
+    )
+
+  private val fileSendCoordinator = OutboundFileSendCoordinator(
+        scope = viewModelScope,
+        callbacks = object : OutboundFileSendCoordinator.Callbacks {
+            override fun onQueueChanged(peer: String, ui: FileSendQueueUi) {
+                val selected = _state.value.selectedId
+                if (peer != selected || _state.value.selectedIsGroup) return
+                _state.update { it.copy(fileSendQueue = ui.copy(peer = peer)) }
+                persistOutboundQueue(peer, ui.items)
+            }
+
+            override suspend fun ensureLive(peer: String) {
+                ensureLiveForSend(peer)
+            }
+
+            override suspend fun sendFile(peer: String, path: String, image: Boolean): Boolean {
+                val ok = runCatching { NativeEngine.nativeSendFile(peer, path, image) }.getOrDefault(false)
+                if (ok) loadHistory()
+                refreshSnapshot()
+                return ok
+            }
+
+            override suspend fun abortOutgoing(peer: String) {
+                NativeEngine.nativeSendSignal(peer, "ABORT_FILE")
+            }
+
+            override fun findFileMessageId(peer: String, absolutePath: String, image: Boolean): String? =
+                findFileMessageIdInHistory(peer, absolutePath, image)
+
+            override fun lastOutboundFileMsgId(peer: String): String =
+                if (NativeEngine.available) {
+                    NativeEngine.nativeLastOutboundFileMsgId(peer)
+                } else {
+                    ""
+                }
+
+            override fun releaseStaged(peer: String, absolutePath: String, image: Boolean) {
+                val file = File(absolutePath)
+                val images = activeImagesDir
+                if (image || (images != null && file.parentFile?.absolutePath == images.absolutePath)) {
+                    if (!historyShowsImage(peer, file)) file.delete()
+                    return
+                }
+                file.delete()
+                val parent = file.parentFile ?: return
+                val grand = parent.parentFile ?: return
+                if (grand.name == "staging" || grand.name == "voice-out") {
+                    parent.delete()
+                }
+            }
         },
     )
 
@@ -1137,8 +1244,14 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             val t0 = System.currentTimeMillis()
             var samLost = false
             var misses = 0
+            var routerNotifyShown = false
             while (isActive && _state.value.running) {
-                delay(5_000)
+                val probeIntervalMs = 5_000L
+                val nextProbeAt = System.currentTimeMillis() + probeIntervalMs
+                onMain {
+                    _state.update { it.copy(routerNextProbeAtMs = nextProbeAt) }
+                }
+                delay(probeIntervalMs)
                 if (!router.usingBundled) {
                     val up = samProbe(router.samHost, router.samPort)
                     misses = if (up) 0 else misses + 1
@@ -1160,10 +1273,20 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                                 }
                             }
                         }
+                        if (!routerNotifyShown) {
+                            routerNotifyShown = true
+                            onMain {
+                                NotificationHelper.notifyExternalRouterLost(
+                                    getApplication(),
+                                    "${router.samHost}:${router.samPort}",
+                                )
+                            }
+                        }
                         continue
                     }
+                    routerNotifyShown = false
                     if (samLost) {
-                        // Router answered but the session did not come up: try again next tick.
+                        NotificationHelper.cancelExternalRouterLost(getApplication())
                         if (!rebuildExternalSession(router)) continue
                         samLost = false
                     }
@@ -1192,6 +1315,16 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
      * rebuilt; the open chat, drafts and contacts stay on screen. Returns false
      * when the engine did not come back, so the caller can try again.
      */
+    fun reconnectExternalRouter() {
+        val router = _state.value.router
+        if (router.usingBundled || !_state.value.running) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (rebuildExternalSession(router)) {
+                onMain { NotificationHelper.cancelExternalRouterLost(getApplication()) }
+            }
+        }
+    }
+
     private suspend fun rebuildExternalSession(router: RouterPrefs): Boolean {
         val profile = _state.value.profile
         if (profile.isBlank()) return false
@@ -1399,6 +1532,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                 conversationVisible = true,
                 compose = draft,
                 pendingReply = null,
+                fileSendQueue = fileSendCoordinator.queueUi(id),
                 contacts = contacts.map { c -> if (c.addr == id) c.copy(unread = 0) else c },
                 groups = it.groups.map { c -> if (c.addr == id) c.copy(unread = 0) else c },
             )
@@ -1445,6 +1579,9 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
                 refreshSnapshot()
                 if (dial && canonical.isNotBlank()) dialPeer(canonical)
             }
+        }
+        if (!group && id.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) { hydrateOutboundQueueIfNeeded(id) }
         }
         loadHistory()
     }
@@ -1610,27 +1747,93 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     }
 
     /** Queue several files sequentially on the live peer (Kennedy g2387). */
+    fun sendVoiceMessage(file: java.io.File) {
+        val id = _state.value.selectedId
+        if (id.isBlank() || _state.value.selectedIsGroup) {
+            file.delete()
+            file.parentFile?.deleteRecursively()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val batch = listOf(
+                OutboundFileQueueItem(
+                    localPath = file.absolutePath,
+                    displayName = file.name,
+                    sizeBytes = file.length(),
+                    image = false,
+                ),
+            )
+            hydrateOutboundQueueIfNeeded(id)
+            fileSendCoordinator.enqueue(id, batch)
+        }
+    }
+
     fun sendFiles(uris: List<Uri>, image: Boolean) {
         val id = _state.value.selectedId
         if (id.isBlank() || _state.value.selectedIsGroup || uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            for (uri in uris) {
-                val copied = stageOutgoing(uri, image) ?: continue
-                try {
-                    // The engine streams every chunk before returning; file_send_inflight queues peers.
-                    NativeEngine.nativeSendFile(id, copied.absolutePath, image)
-                } finally {
-                    if (image) {
-                        if (!historyShowsImage(id, copied)) copied.delete()
-                    } else {
-                        copied.delete()
-                        copied.parentFile?.delete()
-                    }
+            val batch = buildList {
+                for (uri in uris) {
+                    val copied = stageOutgoing(uri, image) ?: continue
+                    add(
+                        OutboundFileQueueItem(
+                            localPath = copied.absolutePath,
+                            displayName = copied.name,
+                            sizeBytes = copied.length(),
+                            image = image,
+                        ),
+                    )
                 }
             }
-            loadHistory()
-            refreshSnapshot()
+            if (batch.isEmpty()) return@launch
+            hydrateOutboundQueueIfNeeded(id)
+            fileSendCoordinator.enqueue(id, batch)
         }
+    }
+
+    private fun hydrateOutboundQueueIfNeeded(peer: String) {
+        if (peer.isBlank() || peer in outboundQueueHydrated) return
+        outboundQueueHydrated.add(peer)
+        val restored = loadOutboundQueue(peer)
+        if (restored.isNotEmpty()) {
+            fileSendCoordinator.enqueue(peer, restored)
+        }
+    }
+
+    fun setFileSendQueueExpanded(expanded: Boolean) {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.setExpanded(id, expanded)
+    }
+
+    fun cancelQueuedOutboundFile(itemId: String) {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.cancelPending(id, itemId)
+    }
+
+    fun moveQueuedOutboundFile(itemId: String, delta: Int) {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.movePending(id, itemId, delta)
+    }
+
+    fun abortActiveOutboundFile() {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.abortActive(id)
+    }
+
+    fun retryQueuedOutboundFile(itemId: String) {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.retryFailed(id, itemId)
+    }
+
+    fun dismissFailedOutboundFile(itemId: String) {
+        val id = _state.value.selectedId
+        if (id.isBlank()) return
+        fileSendCoordinator.dismissFailed(id, itemId)
     }
 
     fun answerTofu(accept: Boolean) {
@@ -2182,6 +2385,24 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         (0 until rows.length()).any { rows.getJSONObject(it).optString("text") == wanted }
     }.getOrDefault(true)
 
+    private fun findFileMessageIdInHistory(peer: String, absolutePath: String, image: Boolean): String? =
+        runCatching {
+            val prefix = if (image) "[image] " else "[file] "
+            val wanted = prefix + absolutePath
+            val base = File(absolutePath).name
+            val rows = JSONArray(NativeEngine.nativeHistory(peer))
+            for (i in rows.length() - 1 downTo 0) {
+                val o = rows.getJSONObject(i)
+                val kind = o.optString("kind")
+                if (kind != "out" && kind != "me") continue
+                val text = o.optString("text")
+                if (text != wanted && !text.endsWith(base)) continue
+                val id = o.optString("messageId").ifBlank { o.optString("msgId") }
+                if (id.isNotBlank()) return@runCatching id
+            }
+            null
+        }.getOrNull()
+
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
@@ -2394,7 +2615,10 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         viewModelScope.launch(Dispatchers.IO) { refreshSnapshot() }
     }
 
-    override fun onDelivery(json: String) = onMain { loadHistory() }
+    override fun onDelivery(json: String) = onMain {
+        fileSendCoordinator.onDelivery(json)
+        loadHistory()
+    }
 
     override fun onPeerState(peer: String, state: String, reason: String) = onMain {
         setPeerState(peer, state)
@@ -2455,6 +2679,15 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             if (isViewingIncoming(peer, false)) {
                 loadHistory()
             }
+        }
+        if (!update.incoming) {
+            fileSendCoordinator.onTransferProgress(
+                peer,
+                update.name,
+                update.transferred,
+                update.size,
+                update.incoming,
+            )
         }
         _state.update { state ->
             val without = state.transfers.filterNot { it.key == update.key }
@@ -2630,7 +2863,10 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
         val entry = SealedFiles.get(peer, id) ?: return null
         val viewDir = File(incomingCache(), "view")
         viewDir.mkdirs()
-        viewDir.listFiles()?.forEach { it.delete() }
+        viewDir.listFiles()?.forEach { file ->
+            if (InlineAudioPlayback.isPinnedPlaybackFile(file)) return@forEach
+            file.delete()
+        }
         val dest = File(viewDir, safeLocalFileName(entry.displayName))
         val ok = runCatching { NativeEngine.nativeDecryptSealed(entry.path, dest.absolutePath) }
             .getOrDefault(false)
@@ -2799,6 +3035,9 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
     }
 
     fun consumeOpenIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("reconnect_router", false) == true) {
+            reconnectExternalRouter()
+        }
         val peer = intent?.getStringExtra("openPeer")?.trim().orEmpty()
         if (peer.isEmpty() || !_state.value.running) return
         selectConversation(peer, false)

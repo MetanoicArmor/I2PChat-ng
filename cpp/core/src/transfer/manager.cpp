@@ -1,5 +1,7 @@
 #include "i2pchat/transfer/manager.hpp"
 
+#include <sodium.h>
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -11,12 +13,24 @@
 #include "i2pchat/encoding.hpp"
 
 namespace i2pchat::transfer {
+
+IncomingTransfers::FileResumePending::~FileResumePending() noexcept {
+    if (!seal_checkpoint.empty()) {
+        sodium_memzero(seal_checkpoint.data(), seal_checkpoint.size());
+        seal_checkpoint.clear();
+    }
+}
+
 namespace {
 
 constexpr std::string_view kFileEndBody = "";
 constexpr std::string_view kImageEndBody = "__IMG_END__";
 constexpr std::string_view kImageLinesEndBody = "__END__";
 constexpr std::uint64_t kImageProgressStep = 65536;
+
+std::filesystem::path seal_state_path(const std::filesystem::path& write_path) {
+    return std::filesystem::path(write_path.string() + ".sealstate");
+}
 
 std::string trim(std::string_view text) {
     const auto begin = text.find_first_not_of(" \t\r\n");
@@ -60,7 +74,7 @@ std::int64_t system_seconds() {
 }  // namespace
 
 OutgoingTransfer::OutgoingTransfer(std::filesystem::path path, bool inline_image,
-                                   std::size_t chunk_bytes)
+                                   std::size_t chunk_bytes, std::uint64_t start_offset)
     : path_(std::move(path)),
       inline_image_(inline_image),
       chunk_bytes_(std::clamp<std::size_t>(chunk_bytes, 1024, 512 * 1024)) {
@@ -104,6 +118,23 @@ OutgoingTransfer::OutgoingTransfer(std::filesystem::path path, bool inline_image
         throw std::filesystem::filesystem_error(
             "Cannot open the file to send", path_,
             std::make_error_code(std::errc::no_such_file_or_directory));
+    }
+    if (start_offset > 0) {
+        if (inline_image_) {
+            throw std::invalid_argument("Inline images cannot be resumed");
+        }
+        if (start_offset >= size_) {
+            throw std::length_error("Resume offset is past end of file");
+        }
+        stream_->seekg(static_cast<std::streamoff>(start_offset));
+        const auto position = stream_->tellg();
+        if (!*stream_ || position < 0 ||
+            static_cast<std::uint64_t>(position) != start_offset) {
+            throw std::filesystem::filesystem_error(
+                "Cannot seek to the resume offset", path_,
+                std::make_error_code(std::errc::invalid_seek));
+        }
+        sent_ = start_offset;
     }
 }
 
@@ -216,11 +247,14 @@ void IncomingTransfers::on_signal(const protocol::Signal& signal) {
 
 void IncomingTransfers::reset() {
     if (file_) {
-        file_->stream.close();
-        file_->sink.reset();
-        std::error_code ignored;
-        std::filesystem::remove(file_->write_path, ignored);
-        file_.reset();
+        if (!park_partial_for_resume()) {
+            file_->stream.close();
+            file_->sink.reset();
+            std::error_code ignored;
+            std::filesystem::remove(file_->write_path, ignored);
+            std::filesystem::remove(seal_state_path(file_->write_path), ignored);
+            file_.reset();
+        }
     }
     image_.reset();
     image_lines_.clear();
@@ -407,11 +441,54 @@ void IncomingTransfers::append_file_chunk(std::string_view body) {
     if (should_emit_progress(file_->received, chunk->size(), file_->size)) {
         report(Progress{file_->name, file_->path, file_->size, file_->received,
                         Direction::Incoming, false, Outcome::Active});
+        if (file_->message_id != 0) {
+            send(Frame{
+                'S',
+                protocol::signal_body(protocol::build_file_progress(
+                    file_->name, file_->message_id, file_->received)),
+            });
+        }
     }
+}
+
+bool IncomingTransfers::park_partial_for_resume() {
+    if (!file_ || resume_pending_ || file_->received == 0 || file_->received >= file_->size) {
+        return false;
+    }
+    Bytes seal_checkpoint;
+    if (!file_->seal_id.empty()) {
+        if (!config_.seal || !config_.seal->live() || !file_->sink ||
+            !file_->sink->checkpoint(seal_checkpoint, config_.seal->key())) {
+            return false;
+        }
+    } else {
+        file_->stream.flush();
+        if (!file_->stream) {
+            return false;
+        }
+    }
+    resume_pending_ = FileResumePending{file_->name,     file_->write_path, file_->path,
+                                        file_->received, file_->size,       file_->message_id,
+                                        file_->seal_id,  std::move(seal_checkpoint)};
+    file_->stream.close();
+    file_->sink.reset();
+    file_.reset();
+    return true;
 }
 
 void IncomingTransfers::finish_file() {
     if (!file_) {
+        return;
+    }
+    if (file_->received != file_->size) {
+        const std::string message = "File transfer incomplete: expected " +
+                                    std::to_string(file_->size) + " bytes, got " +
+                                    std::to_string(file_->received);
+        if (!park_partial_for_resume()) {
+            fail_file(message, /*remove_partial=*/true);
+        } else {
+            emit_error(message);
+        }
         return;
     }
     if (file_->sink) {
@@ -422,13 +499,6 @@ void IncomingTransfers::finish_file() {
     } else {
         file_->stream.flush();
         file_->stream.close();
-    }
-
-    if (file_->received != file_->size) {
-        fail_file("File transfer incomplete: expected " + std::to_string(file_->size) +
-                      " bytes, got " + std::to_string(file_->received),
-                  /*remove_partial=*/true);
-        return;
     }
 
     if (file_->pending) {
@@ -454,6 +524,11 @@ void IncomingTransfers::complete_file() {
         }
     }
 
+    resume_pending_.reset();
+    {
+        std::error_code ignored;
+        std::filesystem::remove(seal_state_path(file_->write_path), ignored);
+    }
     const std::filesystem::path path = file_->path;
     const std::string name = file_->name;
     const std::uint64_t size = file_->size;
@@ -475,6 +550,63 @@ void IncomingTransfers::complete_file() {
     }
 }
 
+std::optional<std::pair<std::string, std::uint64_t>> IncomingTransfers::file_resume_request()
+    const {
+    if (!resume_pending_) {
+        return std::nullopt;
+    }
+    return std::make_pair(resume_pending_->name, resume_pending_->received);
+}
+
+bool IncomingTransfers::arm_file_receive_for_resume() {
+    if (!resume_pending_ || file_) {
+        return false;
+    }
+    const FileResumePending pending = *resume_pending_;
+    std::error_code exists_ec;
+    if (!std::filesystem::exists(pending.write_path, exists_ec) ||
+        !std::filesystem::is_regular_file(pending.write_path, exists_ec)) {
+        return false;
+    }
+    IncomingFile restored;
+    restored.path = pending.final_path;
+    restored.write_path = pending.write_path;
+    restored.name = pending.name;
+    restored.size = pending.total;
+    restored.received = pending.received;
+    restored.message_id = pending.message_id;
+    restored.seal_id = pending.seal_id;
+    restored.pending = false;
+    restored.complete = false;
+    if (!pending.seal_id.empty()) {
+        auto drop_sealed = [&]() {
+            std::error_code ignored;
+            std::filesystem::remove(pending.write_path, ignored);
+            std::filesystem::remove(seal_state_path(pending.write_path), ignored);
+            resume_pending_.reset();
+        };
+        if (!config_.seal || !config_.seal->live()) {
+            drop_sealed();
+            return false;
+        }
+        restored.sink = open_sealed_writer_resume(pending.write_path, config_.seal->key(),
+                                                  pending.seal_checkpoint);
+        if (!restored.sink) {
+            drop_sealed();
+            return false;
+        }
+    } else {
+        restored.stream.open(pending.write_path, std::ios::binary | std::ios::in | std::ios::out);
+        if (!restored.stream.is_open()) {
+            return false;
+        }
+        restored.stream.seekp(static_cast<std::streamoff>(pending.received));
+    }
+    file_ = std::move(restored);
+    resume_pending_.reset();
+    return true;
+}
+
 void IncomingTransfers::fail_file(const std::string& message, bool remove_partial) {
     if (!file_) {
         return;
@@ -487,6 +619,7 @@ void IncomingTransfers::fail_file(const std::string& message, bool remove_partia
     if (remove_partial) {
         std::error_code ignored;
         std::filesystem::remove(file_->write_path, ignored);
+        std::filesystem::remove(seal_state_path(file_->write_path), ignored);
     }
     file_.reset();
     emit_error(message);

@@ -104,19 +104,27 @@ void PeerLink::enqueue(Bytes bytes, bool high_priority) {
     } else {
         outbox_normal_.push_back(std::move(bytes));
     }
-    if (writing_) {
+    if (writing_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    writing_ = true;
     auto self = shared_from_this();
     asio::co_spawn(socket_.get_executor(), [self] { return self->drain_outbox(); },
                    asio::detached);
 }
 
+asio::awaitable<bool> PeerLink::wait_outbox_idle() {
+    while (outbox_pending() && !closed_) {
+        asio::steady_timer timer(socket_.get_executor());
+        timer.expires_after(std::chrono::milliseconds(5));
+        boost::system::error_code ignored;
+        co_await timer.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+    }
+    co_return !closed_;
+}
+
 asio::awaitable<void> PeerLink::drain_outbox() {
-    // After co_await, another enqueue may have raced past writing_==true and left
-    // bytes sitting in the queue with nobody draining. Re-claim until idle.
-    // High-priority (U/S) frames always leave before the next normal chunk.
+    // One drainer at a time (writing_). After draining, clear writing_ only when
+    // the queue is still empty so an enqueue cannot strand frames.
     for (;;) {
         while (!closed_ && (!outbox_high_.empty() || !outbox_normal_.empty())) {
             Bytes frame;
@@ -131,15 +139,25 @@ asio::awaitable<void> PeerLink::drain_outbox() {
             co_await asio::async_write(socket_, asio::buffer(frame),
                                        asio::redirect_error(asio::use_awaitable, error));
             if (error) {
+                writing_.store(false, std::memory_order_release);
                 finish("write failed: " + error.message());
                 co_return;
             }
         }
-        writing_ = false;
-        if (closed_ || (outbox_high_.empty() && outbox_normal_.empty())) {
+        if (closed_) {
+            writing_.store(false, std::memory_order_release);
             co_return;
         }
-        writing_ = true;
+        writing_.store(false, std::memory_order_release);
+        if (closed_) {
+            co_return;
+        }
+        if (outbox_high_.empty() && outbox_normal_.empty()) {
+            co_return;
+        }
+        if (writing_.exchange(true, std::memory_order_acq_rel)) {
+            co_return;
+        }
     }
 }
 
@@ -278,6 +296,7 @@ void PeerLink::finish(std::string reason) {
         return;
     }
     closed_ = true;
+    writing_.store(false, std::memory_order_release);
 
     boost::system::error_code ignored;
     socket_.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);

@@ -1,6 +1,5 @@
 package org.i2pchat.android.ui
 
-import android.media.MediaPlayer
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.MediaController
@@ -47,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,8 +59,12 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.i2pchat.android.InlineAudioKey
+import org.i2pchat.android.InlineAudioPlayback
+import org.i2pchat.android.InlineAudioUiState
 import org.i2pchat.android.MediaKind
 import org.i2pchat.android.R
+import org.i2pchat.android.formatAudioDuration
 import org.i2pchat.android.decodeChatImageThumb
 
 /** What the fullscreen viewer shows: a file on disk, or a picture kept only in memory. */
@@ -195,65 +199,6 @@ private fun FullscreenVideo(path: String) {
     )
 }
 
-// At most one inline audio message plays at a time.
-private var activeAudio: AudioState? = null
-
-private class AudioState {
-    var player: MediaPlayer? = null
-    var playing by mutableStateOf(false)
-    var loading by mutableStateOf(false)
-    var position by mutableIntStateOf(0)
-    var duration by mutableIntStateOf(0)
-    var failed by mutableStateOf(false)
-
-    fun pause() {
-        player?.let { runCatching { if (it.isPlaying) it.pause() } }
-        playing = false
-    }
-
-    fun release() {
-        player?.let { runCatching { it.release() } }
-        player = null
-        playing = false
-        loading = false
-        position = 0
-        if (activeAudio === this) activeAudio = null
-    }
-
-    fun fail() {
-        release()
-        failed = true
-    }
-
-    fun begin(mp: MediaPlayer) {
-        if (activeAudio !== this) activeAudio?.pause()
-        activeAudio = this
-        runCatching { mp.start() }.onFailure { fail(); return }
-        playing = true
-    }
-
-    fun open(file: String) {
-        val mp = MediaPlayer()
-        player = mp
-        loading = true
-        runCatching {
-            mp.setDataSource(file)
-            mp.setOnPreparedListener {
-                loading = false
-                duration = it.duration
-                begin(it)
-            }
-            mp.setOnCompletionListener {
-                playing = false
-                position = 0
-                runCatching { it.seekTo(0) }
-            }
-            mp.setOnErrorListener { _, _, _ -> fail(); true }
-            mp.prepareAsync()
-        }.onFailure { fail() }
-    }
-}
-
 /**
  * Audio inside the message bubble: play/pause and a progress bar, no popup.
  * [path] is the local file, or blank when only [sealedId] is known; then
@@ -262,53 +207,39 @@ private class AudioState {
  */
 @Composable
 fun InlineAudioPlayer(
+    messageId: String,
     name: String,
     path: String,
     sealedId: String,
+    playback: InlineAudioUiState,
     resolveSealed: (String, (String) -> Unit) -> Unit,
     color: Color,
 ) {
-    val context = LocalContext.current
-    val audio = remember(path, sealedId) { AudioState() }
-
-    LaunchedEffect(audio.failed) {
-        if (audio.failed) {
-            audio.failed = false
-            Toast.makeText(context, R.string.media_play_failed, Toast.LENGTH_SHORT).show()
-        }
+    val key = remember(messageId, path, sealedId) {
+        InlineAudioKey(messageId = messageId, path = path, sealedId = sealedId)
     }
-    LaunchedEffect(audio.playing) {
-        while (audio.playing) {
-            audio.position = audio.player?.let { runCatching { it.currentPosition }.getOrDefault(0) } ?: 0
-            delay(250)
-        }
-    }
-    DisposableEffect(audio) { onDispose { audio.release() } }
+    val mine = InlineAudioPlayback.matches(key)
+    val playing = mine && playback.playing
+    val loading = mine && playback.loading
+    val positionMs = if (mine) playback.positionMs else 0
+    val durationMs = if (mine) playback.durationMs else 0
 
     fun toggle() {
-        val mp = audio.player
-        when {
-            audio.loading -> Unit
-            mp == null -> when {
-                path.isNotBlank() -> audio.open(path)
-                sealedId.isNotBlank() -> {
-                    audio.loading = true
-                    resolveSealed(sealedId) { plain ->
-                        audio.loading = false
-                        if (plain.isBlank()) audio.fail() else audio.open(plain)
-                    }
-                }
-            }
-            audio.playing -> audio.pause()
-            else -> audio.begin(mp)
-        }
+        if (loading) return
+        InlineAudioPlayback.toggle(
+            key = key,
+            title = name,
+            path = path,
+            sealedId = sealedId,
+            onNeedResolve = { done -> resolveSealed(sealedId, done) },
+        )
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = ::toggle, modifier = Modifier.size(40.dp)) {
             Icon(
-                if (audio.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = stringResource(if (audio.playing) R.string.cd_pause else R.string.cd_play),
+                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = stringResource(if (playing) R.string.cd_pause else R.string.cd_play),
                 tint = color,
             )
         }
@@ -322,27 +253,29 @@ fun InlineAudioPlayer(
             )
             LinearProgressIndicator(
                 progress = {
-                    if (audio.duration > 0) (audio.position.toFloat() / audio.duration).coerceIn(0f, 1f) else 0f
+                    if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
                     .height(14.dp)
-                    .pointerInput(audio.duration, audio.player) {
-                        val dur = audio.duration
-                        if (dur <= 0) return@pointerInput
+                    .pointerInput(durationMs, mine) {
+                        val dur = durationMs
+                        if (dur <= 0 || !mine) return@pointerInput
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Main,
+                            )
                             fun seekToX(x: Float) {
                                 val frac = (x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val pos = (frac * dur).toInt()
-                                runCatching { audio.player?.seekTo(pos) }
-                                audio.position = pos
+                                InlineAudioPlayback.seekTo((frac * dur).toInt())
                             }
                             seekToX(down.position.x)
+                            down.consume()
                             while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: break
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
                                 seekToX(change.position.x)
                                 change.consume()
@@ -353,15 +286,10 @@ fun InlineAudioPlayer(
                 trackColor = color.copy(alpha = 0.25f),
             )
             Text(
-                "${formatMillis(audio.position)} / ${formatMillis(audio.duration)}",
+                "${formatAudioDuration(positionMs)} / ${formatAudioDuration(durationMs)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = color.copy(alpha = 0.7f),
             )
         }
     }
-}
-
-private fun formatMillis(ms: Int): String {
-    val total = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(total / 60, total % 60)
 }

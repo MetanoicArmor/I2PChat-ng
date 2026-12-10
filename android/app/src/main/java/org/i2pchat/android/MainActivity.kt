@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,17 +123,22 @@ import androidx.navigation.compose.rememberNavController
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import org.i2pchat.android.ui.ChatListScreen
 import org.i2pchat.android.ui.EmojiChars
 import org.i2pchat.android.ui.KeetComposer
 import org.i2pchat.android.ui.withoutImeEnterWordEcho
+import org.i2pchat.android.InlineAudioPlayback
+import org.i2pchat.android.ui.ChatAudioDock
 import org.i2pchat.android.ui.KeetMessageBubble
 import org.i2pchat.android.ui.MediaViewerDialog
 import org.i2pchat.android.ui.MediaViewerRequest
 import org.i2pchat.android.ui.MediaViewerRequestSaver
 import org.i2pchat.android.ui.PeerAvatar
+import org.i2pchat.android.ui.FileSendQueueBar
 import org.i2pchat.android.ui.TransferProgressBars
 import org.i2pchat.android.ui.insertAtCaret
 import org.i2pchat.android.ui.theme.ChatConversationBackground
@@ -1051,10 +1057,20 @@ fun StatusScreen(bridge: ChatBridge, nav: NavHostController) {
     }
     val tunnelsCheck = when {
         state.tunnelsReady -> "ok"
-        routerDown -> "failed"
+        routerDown || (!state.samReady && state.running) -> "failed"
         state.running -> if (issue != null && issue.code != RouterIssueCode.TUNNELS_SLOW) "failed" else "pending"
         state.starting -> "pending"
         else -> "off"
+    }
+    var routerRetrySec by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.routerNextProbeAtMs, state.running) {
+        while (state.running && state.routerNextProbeAtMs > 0L) {
+            routerRetrySec = ((state.routerNextProbeAtMs - System.currentTimeMillis()) / 1000L)
+                .toInt()
+                .coerceAtLeast(0)
+            delay(1_000)
+        }
+        routerRetrySec = 0
     }
     val copyAddress = {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -1137,13 +1153,32 @@ fun StatusScreen(bridge: ChatBridge, nav: NavHostController) {
             item {
                 CheckRow(
                     stringResource(R.string.check_router),
-                    if (router.usingBundled) {
-                        stringResource(R.string.router_kind_bundled)
-                    } else {
-                        stringResource(R.string.router_kind_system, "${router.systemSamHost}:${router.systemSamPort}")
+                    buildString {
+                        if (router.usingBundled) {
+                            append(stringResource(R.string.router_kind_bundled))
+                        } else {
+                            append(
+                                stringResource(
+                                    R.string.router_kind_system,
+                                    "${router.systemSamHost}:${router.systemSamPort}",
+                                ),
+                            )
+                        }
+                        if (!router.usingBundled && state.running && routerRetrySec > 0) {
+                            append("\n")
+                            append(stringResource(R.string.status_router_retry_in, routerRetrySec))
+                        }
                     },
                     routerCheck,
                 )
+                if (issue?.offersReconnect == true && !router.usingBundled) {
+                    OutlinedButton(
+                        onClick = { bridge.reconnectExternalRouter() },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.action_reconnect_router))
+                    }
+                }
                 CheckRow(
                     stringResource(R.string.check_sam),
                     "${router.samHost}:${router.samPort}",
@@ -1154,8 +1189,8 @@ fun StatusScreen(bridge: ChatBridge, nav: NavHostController) {
                     stringResource(R.string.check_address),
                     if (state.localAddr.isBlank()) "" else state.localAddr.take(24) + "…",
                     when {
-                        routerDown -> "failed"
-                        state.localAddr.isNotBlank() -> "ok"
+                        routerDown || (!state.samReady && state.running) -> "failed"
+                        state.tunnelsReady && state.localAddr.isNotBlank() -> "ok"
                         active -> "pending"
                         else -> "off"
                     },
@@ -1312,6 +1347,86 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
         mutableStateOf(null)
     }
     val list = rememberLazyListState()
+    val inlineAudio by InlineAudioPlayback.state.collectAsStateWithLifecycle()
+    val callUi by bridge.callController.state.collectAsStateWithLifecycle()
+    var voiceSession by remember { mutableStateOf<VoiceMessageRecorder.Session?>(null) }
+    var voiceRecording by remember { mutableStateOf(false) }
+    var voiceElapsedMs by remember { mutableLongStateOf(0L) }
+    var pendingVoiceAfterPerm by remember { mutableStateOf(false) }
+    val voiceSupported =
+        !group &&
+            id.isNotBlank() &&
+            VoiceMessageRecorder.isSupported() &&
+            callUi.phase == CallPhase.Idle
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            pendingVoiceAfterPerm = false
+            Toast.makeText(context, R.string.voice_need_mic, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        if (!pendingVoiceAfterPerm) return@rememberLauncherForActivityResult
+        pendingVoiceAfterPerm = false
+        if (voiceRecording || !voiceSupported) return@rememberLauncherForActivityResult
+        val out = VoiceMessageRecorder.createOutputFile(context)
+        val session = VoiceMessageRecorder.Session(context, out)
+        if (!session.start()) {
+            session.cancel()
+            Toast.makeText(context, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        voiceSession = session
+        voiceRecording = true
+        voiceElapsedMs = 0L
+    }
+    val startVoiceHoldRecording: () -> Unit = startVoice@{
+        if (voiceRecording || !voiceSupported) return@startVoice
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingVoiceAfterPerm = true
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return@startVoice
+        }
+        val out = VoiceMessageRecorder.createOutputFile(context)
+        val session = VoiceMessageRecorder.Session(context, out)
+        if (!session.start()) {
+            session.cancel()
+            Toast.makeText(context, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
+            return@startVoice
+        }
+        voiceSession = session
+        voiceRecording = true
+        voiceElapsedMs = 0L
+    }
+    val finishVoiceHold: (Boolean) -> Unit = finishVoice@{ cancelled ->
+        val session = voiceSession
+        voiceSession = null
+        voiceRecording = false
+        if (session == null) return@finishVoice
+        if (cancelled) {
+            session.cancel()
+            return@finishVoice
+        }
+        val file = session.stop()
+        if (file == null) {
+            Toast.makeText(context, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
+        } else {
+            bridge.sendVoiceMessage(file)
+        }
+    }
+    LaunchedEffect(voiceRecording) {
+        while (voiceRecording) {
+            delay(200)
+            voiceElapsedMs += 200
+        }
+    }
+    LaunchedEffect(inlineAudio.failed) {
+        if (inlineAudio.failed && InlineAudioPlayback.consumeFailure()) {
+            Toast.makeText(context, R.string.media_play_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
     // Follow the latest message unless the user scrolled the history away from the bottom.
     var stickToBottom by remember(id) { mutableStateOf(true) }
     // The list lays out at the top. Ignore "not at the bottom" until the first jump to the end.
@@ -1622,7 +1737,12 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
                 ) {
-                itemsIndexed(shown) { index, msg ->
+                itemsIndexed(
+                    items = shown,
+                    key = { _, msg ->
+                        msg.messageId.ifBlank { "${msg.ts}:${msg.kind}:${msg.text.hashCode()}" }
+                    },
+                ) { index, msg ->
                     if (msg.kind == "system" || msg.kind == "info" || msg.kind == "success" || msg.kind == "error") {
                         HistoryNoticeRow(msg, onLongClick = { messageMenu = msg })
                     } else {
@@ -1654,10 +1774,17 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                             },
                             onLongClick = { messageMenu = msg },
                             onSwipeReply = { replyTo(msg) },
+                            inlineAudio = inlineAudio,
                         )
                     }
                 }
                 }
+                ChatAudioDock(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                )
                 if (!stickToBottom && shown.isNotEmpty()) {
                     SmallFloatingActionButton(
                         onClick = {
@@ -1697,7 +1824,21 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 }
             }
             TransferProgressBars(
-                transfers = state.transfers.filter { it.peer == id },
+                transfers = state.transfers.filter { transfer ->
+                    transfer.peer == id &&
+                        (transfer.incoming || !state.fileSendQueue.visible)
+                },
+            )
+            FileSendQueueBar(
+                queue = state.fileSendQueue,
+                onToggleExpanded = {
+                    bridge.setFileSendQueueExpanded(!state.fileSendQueue.expanded)
+                },
+                onAbortActive = bridge::abortActiveOutboundFile,
+                onCancelPending = bridge::cancelQueuedOutboundFile,
+                onMovePending = bridge::moveQueuedOutboundFile,
+                onRetryFailed = bridge::retryQueuedOutboundFile,
+                onDismissFailed = bridge::dismissFailedOutboundFile,
             )
             KeetComposer(
                 value = composeField,
@@ -1722,6 +1863,11 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 showAttach = !group,
                 onPickFile = { filePicker.launch(arrayOf("*/*")) },
                 onPickImage = { imagePicker.launch("image/*") },
+                voiceEnabled = voiceSupported,
+                voiceRecording = voiceRecording,
+                voiceElapsedMs = voiceElapsedMs,
+                onVoiceHoldStart = startVoiceHoldRecording,
+                onVoiceHoldEnd = finishVoiceHold,
                 focusRequester = composeFocus,
                 onFieldTap = {
                     if (emoji) emoji = false

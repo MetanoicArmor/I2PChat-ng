@@ -27,13 +27,13 @@ class ChatAttachmentTest {
     }
 
     @Test
-    fun filePngIsDocumentNotInline() {
+    fun filePngIsInlinePreview() {
         val att = buildChatAttachment(
             text = "[file] /profiles/a/downloads/photo.png",
             filePath = "/profiles/a/downloads/photo.png",
         )
         assertNotNull(att)
-        assertFalse(att!!.inlinePreview)
+        assertTrue(att!!.inlinePreview)
         assertEquals(MediaKind.Image, att.kind)
         assertEquals("photo.png", att.displayName)
     }

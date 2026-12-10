@@ -98,6 +98,8 @@ object NativeEngine {
     /** BlindBox immediately, without the reconnect wait. */
     @JvmStatic external fun nativeSendOfflineText(peer: String, text: String): String
     @JvmStatic external fun nativeSendFile(peer: String, path: String, image: Boolean): Boolean
+
+    @JvmStatic external fun nativeLastOutboundFileMsgId(peer: String): String
     /** Authenticated `__SIGNAL__:` payload to a live peer (e.g. `AVATAR_REQUEST`). */
     @JvmStatic external fun nativeSendSignal(peer: String, signal: String): Boolean
     @JvmStatic external fun nativePollBlindbox(): Int

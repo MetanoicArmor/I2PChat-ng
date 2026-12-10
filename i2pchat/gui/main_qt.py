@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import re
 import secrets
 import subprocess
@@ -47,6 +48,15 @@ from i2pchat.blindbox.local_server_example import (
     get_i2pd_blindbox_tunnel_example_source,
 )
 from i2pchat.presentation.compose_drafts import apply_compose_draft_peer_switch
+from i2pchat.presentation.outbound_file_orchestrator import OutboundFileOrchestrator
+from i2pchat.presentation.outbound_file_queue import (
+    OutboundFileQueueItem,
+    QueueItemState,
+)
+from i2pchat.presentation.outbound_file_queue_store import (
+    load_pending_queue,
+    save_pending_queue,
+)
 from i2pchat.groups import GroupTopologySnapshot, looks_like_group_invite
 from i2pchat.groups.models import GroupState
 from i2pchat.presentation.group_conversations import (
@@ -79,6 +89,10 @@ from i2pchat.presentation.status_presentation import build_status_presentation
 from i2pchat.presentation.i18n import current_language, set_language, tr
 from i2pchat.presentation.readiness import ReadinessTracker
 from i2pchat.gui.call_overlay import CallOverlayWidget
+from i2pchat.gui.chat_audio_dock import ChatAudioDockWidget
+from i2pchat.gui.chat_audio_playback import ChatAudioPlayback, is_chat_audio_path
+from i2pchat.gui.voice_recorder import QtVoiceMessageRecorder
+from i2pchat.presentation.format_bytes import format_transfer_bytes
 from i2pchat.presentation.notices import (
     Notice,
     NoticeLog,
@@ -2661,6 +2675,7 @@ class ChatListView(QtWidgets.QListView):
     """
     cancelTransferRequested = QtCore.pyqtSignal()
     imageOpenRequested = QtCore.pyqtSignal(str)  # path to image
+    audioPlayRequested = QtCore.pyqtSignal(object)  # ChatItem
     replyRequested = QtCore.pyqtSignal(object)  # PendingReply for compose quote bar
     quoteJumpRequested = QtCore.pyqtSignal(int, str)  # row of reply, quoted original text
     retryRequested = QtCore.pyqtSignal(int)
@@ -2855,6 +2870,12 @@ class ChatListView(QtWidgets.QListView):
         elif k == "success":
             if item.saved_file_path and os.path.isfile(item.saved_file_path):
                 fp = item.saved_file_path
+                if is_chat_audio_path(fp):
+                    self._context_popup.add_action(
+                        "Play audio",
+                        lambda it=item: self.audioPlayRequested.emit(it),
+                        tool_tip="Play in the chat audio dock",
+                    )
                 self._context_popup.add_action(
                     "Open",
                     lambda path=fp: QtGui.QDesktopServices.openUrl(
@@ -3012,12 +3033,29 @@ class ChatListView(QtWidgets.QListView):
                             return
         super().mousePressEvent(event)
 
+    @staticmethod
+    def audio_path_for_item(item: "ChatItem") -> str:
+        if item.kind == "image_inline" and item.image_path and is_chat_audio_path(
+            item.image_path
+        ):
+            return item.image_path
+        if (
+            item.kind == "success"
+            and item.saved_file_path
+            and is_chat_audio_path(item.saved_file_path)
+        ):
+            return item.saved_file_path
+        return ""
+
     def mouseDoubleClickEvent(self, event: QtGui.QMouseEvent) -> None:  # type: ignore[override]
         index = self.indexAt(event.pos())
         if index.isValid():
             item = index.data(QtCore.Qt.ItemDataRole.DisplayRole)
             if isinstance(item, ChatItem) and item.kind == "image_inline" and item.image_path:
                 self.imageOpenRequested.emit(item.image_path)
+                return
+            if isinstance(item, ChatItem) and self.audio_path_for_item(item):
+                self.audioPlayRequested.emit(item)
                 return
         super().mouseDoubleClickEvent(event)
 
@@ -7359,6 +7397,9 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._window_title_base = f"I2PChat @ {clean_profile}"
         self._unread_by_peer: dict[str, int] = {}
         self._status_send_in_flight = False
+        self._file_orchestrators: dict[str, OutboundFileOrchestrator] = {}
+        self._file_queue_expanded = False
+        self._file_queue_drag_sync = False
         self._notice_log = NoticeLog()
         self._verbose_log_enabled = load_verbose_log_enabled()
         self._readiness = ReadinessTracker()
@@ -7698,6 +7739,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         chat_surface_layout.addWidget(self._chat_search_header)
         chat_surface_layout.addWidget(self._chat_search_console)
         chat_surface_layout.addWidget(self.chat_view, 1)
+        self._chat_audio = ChatAudioPlayback(self)
+        self._chat_audio_dock = ChatAudioDockWidget(self._chat_audio, chat_surface)
+        chat_surface_layout.addWidget(self._chat_audio_dock, 0)
+        self.chat_view.audioPlayRequested.connect(self._play_chat_audio_item)
         self._jump_bottom_btn = QtWidgets.QToolButton(self.chat_view)
         self._jump_bottom_btn.setObjectName("ChatJumpBottomButton")
         self._jump_bottom_btn.setText("↓")
@@ -7736,6 +7781,16 @@ class ChatWindow(QtWidgets.QMainWindow):
         self.send_button.setObjectName("PrimaryActionButton")
         self.send_button.setEnabled(False)
 
+        self._voice_recorder = QtVoiceMessageRecorder(self)
+        self._voice_recorder.finished.connect(self._on_voice_recorded)
+        self._voice_recorder.failed.connect(self._on_voice_record_failed)
+        self._voice_timer = QtCore.QTimer(self)
+        self._voice_timer.setInterval(250)
+        self._voice_timer.timeout.connect(self._refresh_voice_button_label)
+        self.voice_button = QtWidgets.QPushButton("🎤", self)
+        self.voice_button.setToolTip(tr("menu.voice_message"))
+        self.voice_button.setEnabled(False)
+
         _compose_min_h = _compose_bar_input_height_px(self.input_edit, lines=1)
         self.input_edit.setMinimumHeight(_compose_min_h)
         self.input_edit.setSizePolicy(
@@ -7752,7 +7807,13 @@ class ChatWindow(QtWidgets.QMainWindow):
             QtWidgets.QSizePolicy.Policy.Minimum,
             QtWidgets.QSizePolicy.Policy.Expanding,
         )
+        self.voice_button.setMinimumHeight(_compose_min_h)
+        self.voice_button.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Minimum,
+            QtWidgets.QSizePolicy.Policy.Expanding,
+        )
         input_layout.addWidget(self.compose_input_wrap, 1)
+        input_layout.addWidget(self.voice_button, 0)
         input_layout.addWidget(self.send_button, 0)
 
         # панель действий: сегментированные группы кнопок в стиле macOS toolbar
@@ -7913,6 +7974,46 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._compose_resize_grip.setToolTip("Drag to resize the message field")
         _compose_col.addWidget(self._compose_resize_grip)
         self._pending_reply: Optional[PendingReply] = None
+        self._file_queue_bar = QtWidgets.QFrame(self._compose_split_bottom)
+        self._file_queue_bar.setObjectName("FileSendQueueBar")
+        self._file_queue_bar.setVisible(False)
+        _fq_root = QtWidgets.QVBoxLayout(self._file_queue_bar)
+        _fq_root.setContentsMargins(g, g // 2, g, g // 2)
+        _fq_root.setSpacing(g // 2)
+        _fq_head = QtWidgets.QHBoxLayout()
+        _fq_head.setSpacing(self._UI_GRID_PX)
+        self._file_queue_label = QtWidgets.QLabel(self._file_queue_bar)
+        self._file_queue_label.setWordWrap(True)
+        self._file_queue_expand_btn = QtWidgets.QToolButton(self._file_queue_bar)
+        self._file_queue_expand_btn.setText("▾")
+        self._file_queue_expand_btn.setToolTip("Show file queue")
+        self._file_queue_expand_btn.clicked.connect(self._toggle_file_queue_expanded)
+        self._file_queue_abort_btn = QtWidgets.QPushButton("Stop", self._file_queue_bar)
+        self._file_queue_abort_btn.setVisible(False)
+        self._file_queue_abort_btn.clicked.connect(self._abort_active_file_send)
+        _fq_head.addWidget(self._file_queue_label, 1)
+        _fq_head.addWidget(self._file_queue_expand_btn, 0)
+        _fq_head.addWidget(self._file_queue_abort_btn, 0)
+        _fq_root.addLayout(_fq_head)
+        self._file_queue_progress = QtWidgets.QProgressBar(self._file_queue_bar)
+        self._file_queue_progress.setVisible(False)
+        self._file_queue_progress.setTextVisible(True)
+        _fq_root.addWidget(self._file_queue_progress)
+        self._file_queue_list = QtWidgets.QListWidget(self._file_queue_bar)
+        self._file_queue_list.setVisible(False)
+        self._file_queue_list.setMaximumHeight(140)
+        self._file_queue_list.setDragDropMode(
+            QtWidgets.QAbstractItemView.DragDropMode.InternalMove
+        )
+        self._file_queue_list.setDefaultDropAction(QtCore.Qt.DropAction.MoveAction)
+        self._file_queue_list.model().rowsMoved.connect(self._on_file_queue_rows_moved)
+        self._file_queue_list.setContextMenuPolicy(
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self._file_queue_list.customContextMenuRequested.connect(
+            self._on_file_queue_context_menu
+        )
+        _fq_root.addWidget(self._file_queue_list)
         self._reply_quote_bar = QtWidgets.QFrame(self._compose_split_bottom)
         self._reply_quote_bar.setObjectName("ComposeReplyQuoteBar")
         self._reply_quote_bar.setVisible(False)
@@ -7935,6 +8036,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._reply_quote_clear.clicked.connect(self._clear_pending_reply)
         _rq_lay.addWidget(self._reply_quote_label, 1)
         _rq_lay.addWidget(self._reply_quote_clear, 0)
+        _compose_col.addWidget(self._file_queue_bar, 0)
         _compose_col.addWidget(self._reply_quote_bar, 0)
         _compose_col.addWidget(input_container, 1)
 
@@ -8044,6 +8146,7 @@ class ChatWindow(QtWidgets.QMainWindow):
 
         # сигналы
         self.send_button.clicked.connect(self.on_send_clicked)
+        self.voice_button.clicked.connect(self._toggle_voice_record)
         self.input_edit.sendRequested.connect(self.on_send_clicked)
         self.input_edit.imagePasteReady.connect(self.on_clipboard_image_ready)
         self.connect_button.clicked.connect(self.on_connect_clicked)
@@ -8078,6 +8181,11 @@ class ChatWindow(QtWidgets.QMainWindow):
             text_key="menu.send_file",
             tool_tip=_tooltip_with_portable_shortcut(menu_tt.TT_SEND_FILE, "Ctrl+F"),
             shortcut_hint=_native_shortcut_text("Ctrl+F"),
+        )
+        self.more_actions_popup.add_action(
+            "Voice message",
+            self._toggle_voice_record,
+            text_key="menu.voice_message",
         )
         self.more_actions_popup.add_action(
             "New text group…",
@@ -9573,6 +9681,14 @@ class ChatWindow(QtWidgets.QMainWindow):
         btn.raise_()
 
     @QtCore.pyqtSlot()
+    def _play_chat_audio_item(self, item: ChatItem) -> None:
+        path = ChatListView.audio_path_for_item(item)
+        if not path or not os.path.isfile(path):
+            return
+        session_key = f"{item.timestamp}:{path}"
+        title = os.path.basename(path)
+        self._chat_audio.toggle(session_key=session_key, title=title, path=path)
+
     def _on_jump_chat_bottom_clicked(self) -> None:
         self._chat_stick_to_bottom = True
         self._scroll_chat_to_bottom()
@@ -10538,6 +10654,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         if self.core is None:
             self.send_button.setEnabled(False)
             self.send_button.setText("Send")
+            self.voice_button.setEnabled(False)
             tip = "Start I2P session first (router/SAM reachable)."
             _set_tooltip_if_changed(self.send_button, f"{tip}\n\n{shortcut_tip}")
             _set_tooltip_if_changed(
@@ -10547,6 +10664,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             return
 
         if self._active_group_id:
+            self.voice_button.setEnabled(False)
             state = self.core.load_group_state(self._active_group_id)
             hints = self.core.get_group_send_ui_hints(self._active_group_id)
             can_send = bool(hints.get("can_send"))
@@ -10603,6 +10721,12 @@ class ChatWindow(QtWidgets.QMainWindow):
         bb_runtime = bool(delivery.get("blindbox_runtime_ready"))
         can_send = self._send_action_allowed()
         self.send_button.setEnabled(can_send)
+        voice_ok = (
+            QtVoiceMessageRecorder.is_supported()
+            and not self._active_group_id
+            and bool(self._outbound_peer_arg())
+        )
+        self.voice_button.setEnabled(voice_ok and not self._voice_recorder.active)
         peer_for_button = ""
         try:
             peer_for_button = self._resolved_peer_addr_for_actions() or ""
@@ -11675,6 +11799,8 @@ class ChatWindow(QtWidgets.QMainWindow):
                     )
 
     def _handle_file_event_impl(self, info: FileTransferInfo) -> None:
+        if info.is_sending:
+            self._notify_file_orchestrators_progress(info)
         progress = info.received / info.size if info.size > 0 else 0.0
 
         # Начало передачи
@@ -11975,6 +12101,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         retryable: bool,
     ) -> None:
         """BlindBox offline: sending → queued (or failed) after I2P PUT completes."""
+        self._notify_file_orchestrators_delivery(
+            message_id=message_id,
+            delivery_state=delivery_state,
+        )
         if not message_id:
             return
         # Message IDs may collide with older history entries after session restart.
@@ -12008,6 +12138,7 @@ class ChatWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def handle_image_delivered(self, filename: str) -> None:
+        self._notify_file_orchestrators_delivery(filename=filename)
         """Галочка доставки: адресат получил картинку с этим именем."""
         for row in range(self.chat_model.rowCount()):
             idx = self.chat_model.index(row, 0)
@@ -12027,6 +12158,7 @@ class ChatWindow(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot(str)
     def handle_file_delivered(self, filename: str) -> None:
         """Галочка доставки: адресат получил файл с этим именем."""
+        self._notify_file_orchestrators_delivery(filename=filename)
         name = os.path.basename(filename) if filename else ""
         for row in range(self.chat_model.rowCount()):
             idx = self.chat_model.index(row, 0)
@@ -12067,6 +12199,13 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._sync_compose_draft_to_peer_key(self._compose_peer_key_from_ui())
         self.refresh_status_label()
         self._refresh_connection_buttons()
+        if peer and self.core is not None:
+            n = normalize_peer_address(peer) if peer else ""
+            if n:
+                try:
+                    asyncio.create_task(self.core.request_file_resume_for_peer(n))
+                except Exception:
+                    pass
 
     def _create_core(
         self, _profile: Optional[str], sam_address: tuple[str, int]
@@ -14138,6 +14277,248 @@ class ChatWindow(QtWidgets.QMainWindow):
     def _send_local_path(self, path: str, *, as_image: bool | None = None) -> None:
         self._send_local_paths([path], as_image=as_image)
 
+    def _cleanup_voice_staging(self, item: OutboundFileQueueItem) -> None:
+        path = (item.local_path or "").strip()
+        if not path:
+            return
+        if "i2pchat-voice" not in path and "voice-out" not in path:
+            return
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        try:
+            os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+
+    def _file_orchestrator_for_peer(self, peer: str) -> OutboundFileOrchestrator:
+        key = peer.strip()
+        orch = self._file_orchestrators.get(key)
+        if orch is None:
+            core = self.core
+
+            async def _ensure() -> None:
+                if core is None:
+                    return
+                live = core.resolve_secure_live_peer(key) or key
+                if not live:
+                    return
+                await core.connect(live)
+
+            send_epoch: dict[str, Optional[int]] = {"value": None}
+
+            async def _send(path: str, as_image: bool) -> Optional[int]:
+                if core is None:
+                    return None
+                if as_image:
+                    saved = await core.send_image(
+                        path, peer_address=key, cancel_epoch=send_epoch["value"]
+                    )
+                    return 0 if saved else None
+                return await core.send_file(
+                    path, peer_address=key, cancel_epoch=send_epoch["value"]
+                )
+
+            async def _abort() -> None:
+                if core is None:
+                    return
+                core.cancel_outgoing_file(key)
+
+            orch = OutboundFileOrchestrator(
+                peer_id=key,
+                send_file=_send,
+                ensure_live=_ensure,
+                abort_file=_abort,
+                cancel_epoch=lambda: core.outgoing_cancel_epoch(key) if core is not None else 0,
+                armed_epoch=send_epoch,
+                on_queue_changed=self._on_outbound_file_queue_changed,
+                on_item_done=self._cleanup_voice_staging,
+            )
+            self._file_orchestrators[key] = orch
+            if core is not None:
+                try:
+                    root = Path(core.get_profile_data_dir())
+                    restored = load_pending_queue(root, key)
+                    if restored:
+                        orch.enqueue_items(restored)
+                except Exception:
+                    pass
+        return orch
+
+    def _on_outbound_file_queue_changed(self, queue) -> None:
+        peer = self._outbound_peer_arg() or ""
+        if self.core is not None and peer:
+            try:
+                save_pending_queue(
+                    Path(self.core.get_profile_data_dir()), peer, queue.items
+                )
+            except Exception:
+                pass
+        QtCore.QTimer.singleShot(0, lambda: self._refresh_file_queue_bar(queue))
+
+    def _on_file_queue_context_menu(self, pos) -> None:
+        item = self._file_queue_list.itemAt(pos)
+        if item is None:
+            return
+        item_id = str(item.data(QtCore.Qt.ItemDataRole.UserRole) or "")
+        state = str(item.data(QtCore.Qt.ItemDataRole.UserRole + 1) or "")
+        if not item_id:
+            return
+        menu = QtWidgets.QMenu(self)
+        if state == QueueItemState.PENDING:
+            cancel = menu.addAction("Remove from queue")
+        elif state == QueueItemState.FAILED:
+            retry = menu.addAction("Retry")
+            dismiss = menu.addAction("Dismiss")
+        else:
+            return
+        chosen = menu.exec(self._file_queue_list.mapToGlobal(pos))
+        peer = self._outbound_peer_arg() or ""
+        orch = self._file_orchestrators.get(peer)
+        if orch is None:
+            return
+        if state == QueueItemState.PENDING and chosen == cancel:
+            orch.cancel_pending(item_id)
+            self._on_outbound_file_queue_changed(orch.queue)
+        elif state == QueueItemState.FAILED:
+            if chosen == retry:
+                orch.retry_failed(item_id)
+            elif chosen == dismiss:
+                orch.dismiss_failed(item_id)
+
+    def _toggle_file_queue_expanded(self) -> None:
+        self._file_queue_expanded = not self._file_queue_expanded
+        peer = self._outbound_peer_arg() or ""
+        orch = self._file_orchestrators.get(peer)
+        if orch is not None:
+            self._refresh_file_queue_bar(orch.queue)
+
+    def _on_file_queue_rows_moved(self, *_args) -> None:
+        if self._file_queue_drag_sync:
+            return
+        peer = self._outbound_peer_arg() or ""
+        orch = self._file_orchestrators.get(peer)
+        if orch is None:
+            return
+        ordered: list[str] = []
+        for row in range(self._file_queue_list.count()):
+            item = self._file_queue_list.item(row)
+            if item is None:
+                continue
+            item_id = item.data(QtCore.Qt.ItemDataRole.UserRole)
+            if item_id:
+                ordered.append(str(item_id))
+        if ordered:
+            orch.reorder_pending(ordered)
+
+    def _refresh_file_queue_bar(self, queue) -> None:
+        active = queue.active()
+        busy = any(
+            it.state
+            in {
+                QueueItemState.PENDING,
+                QueueItemState.SENDING,
+                QueueItemState.AWAITING_ACK,
+                QueueItemState.DELIVERED_FLASH,
+                QueueItemState.FAILED,
+            }
+            for it in queue.items
+        )
+        if not busy:
+            self._file_queue_bar.setVisible(False)
+            self._file_queue_abort_btn.setVisible(False)
+            self._file_queue_progress.setVisible(False)
+            self._file_queue_list.setVisible(False)
+            return
+        self._file_queue_bar.setVisible(True)
+        title = (active.display_name if active else "") or (
+            next(
+                (it.display_name for it in queue.items if it.state == QueueItemState.PENDING),
+                "",
+            )
+        )
+        extra = queue.more_pending_after_active()
+        suffix = f" (+{extra} more)" if extra > 0 else ""
+        state = ""
+        if active is not None:
+            state = {
+                QueueItemState.SENDING: " — sending…",
+                QueueItemState.AWAITING_ACK: " — waiting for delivery…",
+                QueueItemState.FAILED: " — failed",
+            }.get(active.state, "")
+        self._file_queue_label.setText(f"{title}{state}{suffix}")
+        show_abort = active is not None and active.state in {
+            QueueItemState.SENDING,
+            QueueItemState.AWAITING_ACK,
+        }
+        self._file_queue_abort_btn.setVisible(show_abort)
+        pending_n = sum(1 for it in queue.items if it.state == QueueItemState.PENDING)
+        self._file_queue_expand_btn.setVisible(pending_n > 0)
+        self._file_queue_expand_btn.setText("▴" if self._file_queue_expanded else "▾")
+        show_prog = (
+            active is not None
+            and active.state == QueueItemState.SENDING
+            and active.size_bytes > 0
+        )
+        self._file_queue_progress.setVisible(show_prog)
+        if show_prog and active is not None:
+            pct = int((active.transferred_bytes * 100) // active.size_bytes)
+            self._file_queue_progress.setRange(0, 100)
+            self._file_queue_progress.setValue(min(100, max(0, pct)))
+        self._file_queue_list.setVisible(self._file_queue_expanded and pending_n > 0)
+        if self._file_queue_list.isVisible():
+            self._file_queue_drag_sync = True
+            self._file_queue_list.clear()
+            for it in queue.items:
+                if it.state not in {QueueItemState.PENDING, QueueItemState.FAILED}:
+                    continue
+                label = f"{it.display_name} · {format_transfer_bytes(it.size_bytes)}"
+                if it.state == QueueItemState.FAILED:
+                    label = f"{label} (failed)"
+                row = QtWidgets.QListWidgetItem(label)
+                row.setData(QtCore.Qt.ItemDataRole.UserRole, it.id)
+                row.setData(QtCore.Qt.ItemDataRole.UserRole + 1, str(it.state))
+                row.setToolTip(it.local_path)
+                if it.state == QueueItemState.PENDING:
+                    row.setFlags(
+                        row.flags()
+                        | QtCore.Qt.ItemFlag.ItemIsDragEnabled
+                        | QtCore.Qt.ItemFlag.ItemIsDropEnabled
+                    )
+                self._file_queue_list.addItem(row)
+            self._file_queue_drag_sync = False
+
+    def _notify_file_orchestrators_progress(self, info: FileTransferInfo) -> None:
+        if not info.is_sending:
+            return
+        peer = self._outbound_peer_arg() or ""
+        orch = self._file_orchestrators.get(peer)
+        if orch is None:
+            return
+        orch.on_send_progress(info.filename, info.received, info.size)
+
+    def _abort_active_file_send(self) -> None:
+        peer = self._outbound_peer_arg()
+        if not peer:
+            return
+        orch = self._file_orchestrators.get(peer)
+        if orch is None:
+            return
+        asyncio.create_task(orch.abort_active())
+
+    def _notify_file_orchestrators_delivery(
+        self, *, message_id: str = "", delivery_state: str = "", filename: str = ""
+    ) -> None:
+        peer = self._outbound_peer_arg() or ""
+        orch = self._file_orchestrators.get(peer)
+        if orch is None:
+            return
+        if message_id and delivery_state:
+            orch.on_delivery(message_id, delivery_state)
+        if filename:
+            orch.on_file_delivered(filename)
+
     def _send_local_paths(
         self, paths: list[str], *, as_image: bool | None = None
     ) -> None:
@@ -14150,27 +14531,39 @@ class ChatWindow(QtWidgets.QMainWindow):
         from i2pchat.presentation.media_kind import is_inline_image_path, route_send
 
         peer = self._outbound_peer_arg()
+        if not peer:
+            self.handle_error("No peer selected for file transfer.")
+            return
 
-        async def _queue() -> None:
-            for path in paths:
-                if not path:
+        batch: list[OutboundFileQueueItem] = []
+        for path in paths:
+            if not path:
+                continue
+            api = route_send(path, as_image=as_image)
+            image = api == "send_image"
+            if as_image is True and not is_inline_image_path(path):
+                self.handle_error(f"Unsupported image type for Send picture: {path}")
+                continue
+            if image:
+                ok, err, _ = validate_image(path)
+                if not ok:
+                    self.handle_error(err or "Invalid image file")
                     continue
-                api = route_send(path, as_image=as_image)
-                if api == "send_image":
-                    if as_image is True and not is_inline_image_path(path):
-                        self.handle_error(
-                            f"Unsupported image type for Send picture: {path}"
-                        )
-                        continue
-                    ok, err, _ = validate_image(path)
-                    if not ok:
-                        self.handle_error(err or "Invalid image file")
-                        continue
-                    await self.core.send_image(path, peer_address=peer)
-                else:
-                    await self.core.send_file(path, peer_address=peer)
-
-        asyncio.create_task(_queue())
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            batch.append(
+                OutboundFileQueueItem.new(
+                    local_path=path,
+                    display_name=os.path.basename(path),
+                    size_bytes=size,
+                    as_image=image,
+                )
+            )
+        if not batch:
+            return
+        self._file_orchestrator_for_peer(peer).enqueue_items(batch)
 
     @QtCore.pyqtSlot()
     def _set_own_avatar(self) -> None:
@@ -15083,6 +15476,67 @@ class ChatWindow(QtWidgets.QMainWindow):
         if not paths:
             return
         self._send_local_paths(paths, as_image=False)
+
+    def _refresh_voice_button_label(self) -> None:
+        if self._voice_recorder.active:
+            sec = int(self._voice_recorder.elapsed_sec())
+            self.voice_button.setText(f"■ {sec}s")
+            self.voice_button.setEnabled(True)
+        else:
+            self.voice_button.setText("🎤")
+            self._refresh_send_controls()
+
+    @QtCore.pyqtSlot()
+    def _toggle_voice_record(self) -> None:
+        if self._voice_recorder.active:
+            self._voice_recorder.stop(cancel=False)
+            return
+        if self._active_group_id:
+            self.handle_error(tr("voice.need_peer"))
+            return
+        if not QtVoiceMessageRecorder.is_supported():
+            self.handle_error(tr("voice.unsupported"))
+            return
+        CallOverlayWidget._request_permission(
+            QtCore.QMicrophonePermission(),
+            self._on_voice_mic_permission,
+        )
+
+    def _on_voice_mic_permission(self, ok: bool) -> None:
+        if not ok:
+            self.handle_error(tr("voice.need_mic"))
+            return
+        self._voice_recorder.start()
+        if self._voice_recorder.active:
+            self._voice_timer.start()
+            self._refresh_voice_button_label()
+
+    @QtCore.pyqtSlot(str)
+    def _on_voice_recorded(self, path: str) -> None:
+        self._voice_timer.stop()
+        self._refresh_voice_button_label()
+        peer = self._outbound_peer_arg()
+        if not peer or self.core is None:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            parent = os.path.dirname(path)
+            try:
+                os.rmdir(parent)
+            except OSError:
+                pass
+            self.handle_error(tr("voice.need_peer"))
+            return
+
+        self._send_local_paths([path])
+
+    @QtCore.pyqtSlot(str)
+    def _on_voice_record_failed(self, message: str) -> None:
+        self._voice_timer.stop()
+        self._refresh_voice_button_label()
+        if message:
+            self.handle_error(message)
 
     @QtCore.pyqtSlot()
     def on_send_pic_clicked(self) -> None:

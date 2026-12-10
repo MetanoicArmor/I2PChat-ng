@@ -16,6 +16,7 @@ class I2PChatApp : Application(), ViewModelStoreOwner {
         super.onCreate()
         runCatching { NativeKeyring.init(this) }
         runCatching { NotificationHelper.init(this) }
+        InlineAudioPlayback.init(this)
     }
 
     override fun onTerminate() {

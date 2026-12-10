@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -30,6 +31,11 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -41,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +64,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
+import kotlin.math.sign
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,12 +74,17 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.i2pchat.android.stripImeEnterWordEcho
+import org.i2pchat.android.swipeShouldDrag
+import org.i2pchat.android.swipeYieldToVerticalScroll
 import org.i2pchat.android.ChatImageThumb
 import org.i2pchat.android.MediaKind
+import org.i2pchat.android.InlineAudioUiState
 import org.i2pchat.android.MessageUi
 import org.i2pchat.android.PendingReply
 import org.i2pchat.android.R
 import org.i2pchat.android.ReplyQuoteParts
+import org.i2pchat.android.FileQueueState
+import org.i2pchat.android.FileSendQueueUi
 import org.i2pchat.android.TransferProgressUi
 import org.i2pchat.android.splitReplyQuote
 import org.i2pchat.android.summarizeForReply
@@ -91,6 +105,7 @@ fun KeetMessageBubble(
     onQuoteClick: (ReplyQuoteParts) -> Unit = {},
     onLongClick: () -> Unit,
     onSwipeReply: () -> Unit = {},
+    inlineAudio: InlineAudioUiState = InlineAudioUiState(),
 ) {
     val shape = RoundedCornerShape(
         topStart = 18.dp,
@@ -130,23 +145,36 @@ fun KeetMessageBubble(
                 if (!canSwipe) return@pointerInput
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    var total = 0f
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                    var totalX = 0f
+                    var totalY = 0f
                     var dragging = false
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            val reply = dragging && total <= -swipeThreshold
+                            val reply = dragging && totalX <= -swipeThreshold
                             swipeX = 0f
                             if (reply) onSwipeReply()
                             break
                         }
-                        total += change.positionChange().x
-                        if (!dragging && total < -slop) dragging = true
+                        if (!dragging && change.isConsumed) {
+                            swipeX = 0f
+                            break
+                        }
+                        val delta = change.positionChange()
+                        totalX += delta.x
+                        totalY += delta.y
+                        if (!dragging) {
+                            if (swipeYieldToVerticalScroll(totalX, totalY, slop)) {
+                                swipeX = 0f
+                                break
+                            }
+                            if (swipeShouldDrag(totalX, totalY, slop)) dragging = true
+                        }
                         if (dragging) {
                             change.consume()
-                            swipeX = total.coerceIn(-swipeThreshold * 1.3f, 0f)
+                            swipeX = totalX.coerceIn(-swipeThreshold * 1.3f, 0f)
                         }
                     }
                 }
@@ -203,9 +231,11 @@ fun KeetMessageBubble(
                 (attachment.hasOpenablePath || attachment.hasSealed || !attachment.inlinePreview)
             ) {
                 InlineAudioPlayer(
+                    messageId = msg.messageId,
                     name = fileLabel.ifBlank { "audio" },
                     path = attachment.path,
                     sealedId = attachment.sealedId,
+                    playback = inlineAudio,
                     resolveSealed = resolveSealed,
                     color = foreground,
                 )
@@ -351,6 +381,181 @@ private fun formatTransferBytes(bytes: Long): String {
 }
 
 @Composable
+fun FileSendQueueBar(
+    queue: FileSendQueueUi,
+    onToggleExpanded: () -> Unit,
+    onAbortActive: () -> Unit,
+    onCancelPending: (String) -> Unit,
+    onMovePending: (String, Int) -> Unit,
+    onRetryFailed: (String) -> Unit,
+    onDismissFailed: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!queue.visible) return
+    val active = queue.active
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                val title = active?.let {
+                    "${it.displayName} · ${formatTransferBytes(it.sizeBytes)}"
+                } ?: queue.items.firstOrNull {
+                    it.state == FileQueueState.Pending
+                }?.let { "${it.displayName} · ${formatTransferBytes(it.sizeBytes)}" }.orEmpty()
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val status = when (active?.state) {
+                    FileQueueState.Sending -> stringResource(R.string.file_queue_state_sending)
+                    FileQueueState.AwaitingAck -> stringResource(R.string.file_queue_waiting_ack)
+                    FileQueueState.DeliveredFlash -> stringResource(R.string.transfer_done)
+                    FileQueueState.Failed -> stringResource(R.string.file_queue_state_failed)
+                    FileQueueState.Pending, null -> stringResource(R.string.file_queue_state_pending)
+                    FileQueueState.Cancelled -> ""
+                }
+                if (status.isNotEmpty()) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val more = queue.pendingAfterActive
+                if (more > 0) {
+                    Text(
+                        stringResource(R.string.file_queue_more, more),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (active?.state == FileQueueState.Sending && queue.activeSize > 0L) {
+                    LinearProgressIndicator(
+                        progress = { queue.activePercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.transfer_bytes,
+                            formatTransferBytes(queue.activeTransferred),
+                            formatTransferBytes(queue.activeSize),
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (active != null &&
+                (active.state == FileQueueState.Sending || active.state == FileQueueState.AwaitingAck)
+            ) {
+                IconButton(onClick = onAbortActive) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.file_queue_abort))
+                }
+            }
+            IconButton(onClick = onToggleExpanded) {
+                Icon(
+                    if (queue.expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = stringResource(
+                        if (queue.expanded) R.string.file_queue_collapse else R.string.file_queue_expand,
+                    ),
+                )
+            }
+        }
+        if (queue.expanded) {
+            queue.items.filter {
+                it.state == FileQueueState.Pending || it.state == FileQueueState.Failed
+            }.forEach { item ->
+                var dragAccum by remember(item.id) { mutableFloatStateOf(0f) }
+                var rowHeight by remember(item.id) { mutableIntStateOf(0) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { rowHeight = it.height }
+                        .then(
+                            if (item.state == FileQueueState.Pending) {
+                                Modifier.pointerInput(item.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragAccum = 0f },
+                                        onDrag = { _, dragAmount ->
+                                            if (rowHeight <= 0) return@detectDragGesturesAfterLongPress
+                                            dragAccum += dragAmount.y
+                                            val steps = (dragAccum / rowHeight).toInt()
+                                            if (steps != 0) {
+                                                onMovePending(item.id, steps.sign)
+                                                dragAccum -= steps * rowHeight
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${item.displayName} · ${formatTransferBytes(item.sizeBytes)}",
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (item.state == FileQueueState.Failed) {
+                        IconButton(onClick = { onRetryFailed(item.id) }) {
+                            Text(
+                                stringResource(R.string.file_queue_retry),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        IconButton(onClick = { onDismissFailed(item.id) }) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.file_queue_dismiss))
+                        }
+                    } else {
+                        IconButton(onClick = { onMovePending(item.id, -1) }) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.action_pin_move_up),
+                            )
+                        }
+                        IconButton(onClick = { onMovePending(item.id, 1) }) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.action_pin_move_down),
+                            )
+                        }
+                        IconButton(onClick = { onCancelPending(item.id) }) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_cancel))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TransferProgressBars(
     transfers: List<TransferProgressUi>,
     modifier: Modifier = Modifier,
@@ -433,6 +638,13 @@ private fun TransferProgressRow(transfer: TransferProgressUi) {
     }
 }
 
+private fun formatVoiceElapsed(ms: Long): String {
+    val sec = (ms / 1000).coerceAtLeast(0)
+    val m = sec / 60
+    val s = sec % 60
+    return "%d:%02d".format(Locale.US, m, s)
+}
+
 @Composable
 fun KeetComposer(
     value: TextFieldValue,
@@ -442,6 +654,11 @@ fun KeetComposer(
     showAttach: Boolean,
     onPickFile: () -> Unit,
     onPickImage: () -> Unit,
+    voiceEnabled: Boolean = false,
+    voiceRecording: Boolean = false,
+    voiceElapsedMs: Long = 0L,
+    onVoiceHoldStart: () -> Unit = {},
+    onVoiceHoldEnd: (cancelled: Boolean) -> Unit = {},
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** A touch landed on the text field; the screen swaps the emoji panel for the keyboard. */
     onFieldTap: () -> Unit = {},
@@ -452,6 +669,8 @@ fun KeetComposer(
 ) {
     val currentFieldTap by rememberUpdatedState(onFieldTap)
     val currentHeightChanged by rememberUpdatedState(onHeightChanged)
+    val currentVoiceStart by rememberUpdatedState(onVoiceHoldStart)
+    val currentVoiceEnd by rememberUpdatedState(onVoiceHoldEnd)
     var attach by remember { mutableStateOf(false) }
     val fieldScroll = rememberScrollState()
     // Keep the caret in view inside the capped field when typing at the end.
@@ -496,6 +715,32 @@ fun KeetComposer(
                         contentDescription = stringResource(R.string.reply_quote_clear),
                     )
                 }
+            }
+        }
+        if (voiceRecording) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    formatVoiceElapsed(voiceElapsedMs),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    stringResource(R.string.voice_slide_cancel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     Row(
@@ -563,6 +808,48 @@ fun KeetComposer(
         )
         IconButton(onClick = onToggleEmoji) {
             Icon(Icons.Default.EmojiEmotions, contentDescription = stringResource(R.string.cd_emoji))
+        }
+        if (voiceEnabled) {
+            val voiceModifier = Modifier.pointerInput(voiceEnabled) {
+                if (!voiceEnabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    currentVoiceStart()
+                    var cancelled = false
+                    val slop = viewConfiguration.touchSlop
+                    val startX = down.position.x
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            if (!cancelled && startX - change.position.x > slop * 3f) {
+                                cancelled = true
+                            }
+                            if (abs(change.positionChange().y) > slop * 4f) {
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        currentVoiceEnd(cancelled)
+                    }
+                }
+            }
+            IconButton(
+                onClick = {},
+                enabled = !voiceRecording,
+                modifier = voiceModifier,
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    contentDescription = stringResource(R.string.cd_voice_message),
+                    tint = if (voiceRecording) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
         }
         IconButton(onClick = onSend) {
             Icon(

@@ -51,7 +51,7 @@ fun buildChatAttachment(
     val kindSource = path.ifBlank { displayName }
     val kind = mediaKindForName(kindSource)
     val sealedId = sealedFile.ifBlank { sealed?.id.orEmpty() }
-    val inlinePreview = isImageLine || memoryImage.isNotBlank()
+    val inlinePreview = isImageLine || memoryImage.isNotBlank() || kind == MediaKind.Image
     return ChatAttachment(
         kind = kind,
         path = path,
