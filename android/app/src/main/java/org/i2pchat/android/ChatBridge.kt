@@ -174,6 +174,25 @@ data class MessageUi(
         }
 }
 
+/**
+ * LazyColumn keys. Wire message ids restart at 1 for each sender, so two rows
+ * in one transcript can both be "1". The key stays stable for a given row and
+ * grows a suffix only when an earlier row already took the same identity.
+ */
+fun messageRowKeys(messages: List<MessageUi>): List<String> {
+    val used = HashSet<String>(messages.size)
+    return messages.map { msg ->
+        val base = "${msg.kind}\u0000${msg.sender}\u0000${msg.ts}\u0000${msg.messageId}\u0000${msg.text.hashCode()}"
+        var key = base
+        var n = 2
+        while (!used.add(key)) {
+            key = "$base#$n"
+            n++
+        }
+        key
+    }
+}
+
 private fun resolveMediaPath(
     text: String,
     prefix: String,

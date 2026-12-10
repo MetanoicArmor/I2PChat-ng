@@ -388,6 +388,11 @@ private:
                      const std::string& text) const;
     void emit_error(const std::string& message) const;
     [[nodiscard]] std::uint64_t next_msg_id();
+    /// Keep [next_msg_id_] past every id already stored for this peer.
+    /// Local and remote counters both start at 1, and the local counter is not
+    /// kept across process starts.
+    void adopt_peer_history_ids(const std::string& peer) const;
+    void adopt_history_message_ids(const std::vector<storage::HistoryEntry>& entries) const;
     [[nodiscard]] blindbox::PeerSnapshot& blindbox_snapshot(const std::string& peer_addr);
     void save_blindbox_snapshot(const std::string& peer_addr);
     [[nodiscard]] bool ensure_replica_client();
@@ -414,7 +419,7 @@ private:
     /// Conversations opened this run. Held in memory because a history file is
     /// rewritten whole on every append.
     std::map<std::string, std::vector<storage::HistoryEntry>> history_;
-    std::uint64_t next_msg_id_ = 1;
+    mutable std::uint64_t next_msg_id_ = 1;
     /// Inbound links accepted but not yet through the handshake, by identity.
     /// Capped by `max_pending_inbound_handshakes`.
     std::set<PeerLink*> pending_inbound_;

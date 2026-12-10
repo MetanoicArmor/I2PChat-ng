@@ -8,8 +8,10 @@
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -1785,6 +1787,7 @@ asio::awaitable<std::vector<std::uint64_t>> ChatService::send_text(std::string p
     }
 
     const std::vector<std::string> chunks = protocol::split_long_chat_text(text);
+    adopt_peer_history_ids(peer_addr);
     for (const std::string& chunk : chunks) {
         const std::uint64_t msg_id = next_msg_id();
         storage::HistoryEntry entry;
@@ -1975,6 +1978,7 @@ asio::awaitable<bool> ChatService::send_file(std::string peer, std::filesystem::
     target->outbound_peer_received = 0;
     target->outbound_peer_received_name.clear();
 
+    adopt_peer_history_ids(peer_addr);
     const std::uint64_t msg_id = next_msg_id();
     target->last_file_offer_msg_id = msg_id;
     if (!avatar_wire) {
@@ -2668,9 +2672,12 @@ std::vector<storage::HistoryEntry> ChatService::history(std::string_view peer) c
     const std::string addr(peer);
     const auto found = history_.find(addr);
     if (found != history_.end()) {
+        adopt_history_message_ids(found->second);
         return found->second;
     }
-    return storage::load_history(paths_, addr, ByteView(identity_.identity_key));
+    auto loaded = storage::load_history(paths_, addr, ByteView(identity_.identity_key));
+    adopt_history_message_ids(loaded);
+    return loaded;
 }
 
 void ChatService::clear_history(std::string_view peer) {
@@ -3326,6 +3333,34 @@ std::uint64_t ChatService::next_msg_id() {
     const std::uint64_t id = next_msg_id_;
     next_msg_id_ = next_msg_id_ == 0xFFFFFFFFFFFFFFFFULL ? 1 : next_msg_id_ + 1;
     return id;
+}
+
+void ChatService::adopt_peer_history_ids(const std::string& peer) const {
+    const auto found = history_.find(peer);
+    if (found != history_.end()) {
+        adopt_history_message_ids(found->second);
+        return;
+    }
+    adopt_history_message_ids(
+        storage::load_history(paths_, peer, ByteView(identity_.identity_key)));
+}
+
+void ChatService::adopt_history_message_ids(
+    const std::vector<storage::HistoryEntry>& entries) const {
+    for (const storage::HistoryEntry& entry : entries) {
+        if (!entry.message_id.has_value() || entry.message_id->empty()) {
+            continue;
+        }
+        const std::string& text = *entry.message_id;
+        std::uint64_t id = 0;
+        const char* begin = text.data();
+        const char* end = begin + text.size();
+        const std::from_chars_result parsed = std::from_chars(begin, end, id);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || id == 0 || id < next_msg_id_) {
+            continue;
+        }
+        next_msg_id_ = id == std::numeric_limits<std::uint64_t>::max() ? 1 : id + 1;
+    }
 }
 
 void ChatService::emit_system(const std::string& message) const {

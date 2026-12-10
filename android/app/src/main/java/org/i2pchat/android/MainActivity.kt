@@ -1630,6 +1630,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
             val shown = if (!finding || search.isBlank()) state.messages else state.messages.filter {
                 it.text.contains(search, true) || it.sender.contains(search, true)
             }
+            val rowKeys = messageRowKeys(shown)
             val imeBottomPx = WindowInsets.ime.getBottom(density)
             suspend fun scrollToBottomIfSticky() {
                 if (!stickToBottom || shown.isEmpty() || search.isNotBlank()) return
@@ -1739,9 +1740,7 @@ fun ConversationScreen(bridge: ChatBridge, nav: NavHostController) {
                 ) {
                 itemsIndexed(
                     items = shown,
-                    key = { _, msg ->
-                        msg.messageId.ifBlank { "${msg.ts}:${msg.kind}:${msg.text.hashCode()}" }
-                    },
+                    key = { index, _ -> rowKeys[index] },
                 ) { index, msg ->
                     if (msg.kind == "system" || msg.kind == "info" || msg.kind == "success" || msg.kind == "error") {
                         HistoryNoticeRow(msg, onLongClick = { messageMenu = msg })
