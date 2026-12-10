@@ -3,6 +3,7 @@ from pathlib import Path
 from i2pchat.core.voice_message import (
     OggOpusWriter,
     VOICE_SAMPLES_PER_FRAME,
+    ogg_opus_duration_ms,
     suggest_voice_filename,
 )
 
@@ -29,3 +30,4 @@ def test_ogg_opus_writer_minimal(tmp_path: Path):
         pages.append(granule)
         offset += 27 + nseg + body
     assert pages[2] == 960
+    assert ogg_opus_duration_ms(str(path)) == 20

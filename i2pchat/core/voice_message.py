@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import random
 import struct
 import sys
@@ -118,6 +119,43 @@ class VoicePcmAdapter:
         if not packed:
             return b""
         return struct.pack("<" + "h" * len(packed), *packed)
+
+
+def is_voice_note_name(name: str) -> bool:
+    low = os.path.basename(name or "").lower()
+    return low.startswith("voice-") and low.endswith((".ogg", ".opus", ".oga"))
+
+
+_OGG_DURATION_MS: dict[str, int] = {}
+
+
+def ogg_opus_duration_ms(path: str) -> int:
+    """Duration from the last Ogg granule (48 kHz samples), cached by path and size."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    key = f"{path}:{st.st_size}:{st.st_mtime_ns}"
+    cached = _OGG_DURATION_MS.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return 0
+    granule = 0
+    offset = 0
+    while offset + 27 <= len(data) and data[offset : offset + 4] == b"OggS":
+        granule = int.from_bytes(data[offset + 6 : offset + 14], "little")
+        nseg = data[offset + 26]
+        body = sum(data[offset + 27 : offset + 27 + nseg])
+        offset += 27 + nseg + body
+        if offset > len(data):
+            break
+    ms = int(granule * 1000 / 48_000) if granule else 0
+    _OGG_DURATION_MS[key] = ms
+    return ms
 
 
 def suggest_voice_filename() -> str:

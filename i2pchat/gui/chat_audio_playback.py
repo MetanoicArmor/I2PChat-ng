@@ -64,6 +64,12 @@ class ChatAudioPlayback(QtCore.QObject):
             return False
 
     def show_dock(self) -> bool:
+        # Voice notes draw their own play button inside the bubble.
+        name = os.path.basename(self._path or "")
+        if name.lower().startswith("voice-") and name.lower().endswith(
+            (".ogg", ".opus", ".oga")
+        ):
+            return False
         return bool(self._session_key and (self._playing or self._loading or self._duration_ms > 0))
 
     @property

@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import zlib
 from pathlib import Path
 import re
 import secrets
@@ -2677,6 +2678,7 @@ class ChatListView(QtWidgets.QListView):
     cancelTransferRequested = QtCore.pyqtSignal()
     imageOpenRequested = QtCore.pyqtSignal(str)  # path to image
     audioPlayRequested = QtCore.pyqtSignal(object)  # ChatItem
+    voiceSeekRequested = QtCore.pyqtSignal(object, float)
     replyRequested = QtCore.pyqtSignal(object)  # PendingReply for compose quote bar
     quoteJumpRequested = QtCore.pyqtSignal(int, str)  # row of reply, quoted original text
     retryRequested = QtCore.pyqtSignal(int)
@@ -3019,6 +3021,19 @@ class ChatListView(QtWidgets.QListView):
                         if delegate.is_cancel_button_hit(rect, event.pos(), item):
                             self.cancelTransferRequested.emit()
                             return
+                elif voice_note_path_of(item):
+                    delegate = self.itemDelegate()
+                    if isinstance(delegate, ChatItemDelegate):
+                        cell = self.visualRect(index)
+                        hit = delegate.voice_hit(cell, event.pos(), item)
+                        if hit == "play":
+                            self.audioPlayRequested.emit(item)
+                            return
+                        if hit == "seek":
+                            self.voiceSeekRequested.emit(
+                                item, delegate.voice_seek_fraction(cell, event.pos(), item)
+                            )
+                            return
                 elif item.kind == "success" and item.open_folder_path and os.path.isdir(item.open_folder_path):
                     QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(item.open_folder_path))
                     return
@@ -3208,6 +3223,20 @@ def _reply_quote_doc_rect(doc: QtGui.QTextDocument) -> Optional[QtCore.QRectF]:
     return rect
 
 
+def _is_voice_note_name(name: str) -> bool:
+    low = os.path.basename(name or "").lower()
+    return low.startswith("voice-") and low.endswith((".ogg", ".opus", ".oga"))
+
+
+def voice_note_path_of(item: "ChatItem") -> str:
+    """Local path when this row is a voice note, else empty."""
+    path = (item.saved_file_path or "").strip()
+    name = os.path.basename(path or (item.file_name or ""))
+    if _is_voice_note_name(name):
+        return path
+    return ""
+
+
 class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
     """Делегат, рисующий сообщения в виде цветных «баблов»."""
 
@@ -3225,6 +3254,8 @@ class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
     # BUBBLE_SPACING_Y остаётся 0 — только этот inset даёт «чуть-чуть» воздуха. Внутренние PADDING у текста те же.
     BUBBLE_OUTER_MARGIN_Y = 2
     BUBBLE_RADIUS = 12
+    VOICE_BUBBLE_W = 268
+    VOICE_BTN = 34
     # Строка «время · статус»: мельче основного текста, плотнее к нему.
     META_FONT_DELTA_PT = 3
     META_GAP_Y = 2
@@ -3250,6 +3281,10 @@ class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
         self._bubble_palette = dict(palette) if isinstance(palette, dict) else {}
         if bubble_palette:
             self._bubble_palette.update(bubble_palette)
+        self._audio = None
+
+    def set_audio_playback(self, playback: object) -> None:
+        self._audio = playback
 
     def set_bubble_palette(self, bubble_palette: Optional[dict[str, str]]) -> None:
         palette = THEMES[THEME_DEFAULT]["bubbles"]
@@ -3553,6 +3588,162 @@ class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
                 meta_text,
             )
 
+    def _voice_outgoing(self, item: "ChatItem") -> bool:
+        return bool(item.is_sending or item.kind == "me")
+
+    def _voice_session_key(self, item: "ChatItem", path: str) -> str:
+        return f"{item.timestamp}:{path}"
+
+    def _voice_boxes(
+        self, cell: QtCore.QRect, outgoing: bool
+    ) -> tuple[QtCore.QRectF, QtCore.QRectF, QtCore.QRectF]:
+        width = min(self.VOICE_BUBBLE_W, max(200, cell.width() - 24))
+        omy = self.BUBBLE_OUTER_MARGIN_Y
+        if outgoing:
+            left = cell.right() - width - self.PADDING_X / 2
+        else:
+            left = cell.left() + self.PADDING_X / 2
+        bubble = QtCore.QRectF(left, cell.top() + omy, width, cell.height() - 2 * omy)
+        inner = bubble.adjusted(10, 8, -10, -8)
+        btn = QtCore.QRectF(inner.left(), inner.top(), self.VOICE_BTN, self.VOICE_BTN)
+        bars = QtCore.QRectF(
+            btn.right() + 10,
+            inner.top() + 8,
+            max(20.0, inner.right() - btn.right() - 10),
+            18,
+        )
+        return bubble, btn, bars
+
+    def voice_hit(self, cell: QtCore.QRect, pos: QtCore.QPoint, item: "ChatItem") -> str:
+        """``play`` on the button, ``seek`` on the bars, else empty."""
+        path = voice_note_path_of(item)
+        if not path:
+            return ""
+        _bubble, btn, bars = self._voice_boxes(cell, self._voice_outgoing(item))
+        point = QtCore.QPointF(pos)
+        if btn.contains(point):
+            return "play"
+        if bars.contains(point):
+            return "seek"
+        return ""
+
+    def voice_seek_fraction(
+        self, cell: QtCore.QRect, pos: QtCore.QPoint, item: "ChatItem"
+    ) -> float:
+        _bubble, _btn, bars = self._voice_boxes(cell, self._voice_outgoing(item))
+        if bars.width() <= 0:
+            return 0.0
+        return max(0.0, min(1.0, (pos.x() - bars.left()) / bars.width()))
+
+    def _paint_voice(
+        self,
+        painter: QtGui.QPainter,
+        option: QtWidgets.QStyleOptionViewItem,
+        item: "ChatItem",
+    ) -> None:
+        from i2pchat.core.voice_message import ogg_opus_duration_ms
+
+        painter.setFont(option.font)
+        path = voice_note_path_of(item)
+        outgoing = self._voice_outgoing(item)
+        rect = option.rect.adjusted(0, self.BUBBLE_SPACING_Y, 0, -self.BUBBLE_SPACING_Y)
+        bubble, btn, bars = self._voice_boxes(rect, outgoing)
+        delivery_state = _chat_item_delivery_state(item)
+        if delivery_state == DELIVERY_STATE_FAILED:
+            bg = self._c("me_failed_bg", "#7a2f2f")
+            fg = self._c("me_failed_text", "#f8f8f2")
+        elif outgoing:
+            bg = self._c("me_bg", "#3a7afe")
+            fg = self._c("me_text", "#ffffff")
+        else:
+            bg = self._c("peer_bg", "#3d4450")
+            fg = self._c("peer_text", "#f8f8f2")
+
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(bubble, self.BUBBLE_RADIUS, self.BUBBLE_RADIUS)
+
+        painter.setBrush(QtGui.QColor(255, 255, 255, 36))
+        painter.drawEllipse(btn)
+
+        audio = self._audio
+        key = self._voice_session_key(item, path)
+        active = bool(audio is not None and audio.matches(key))
+        playing = bool(active and audio.playing)
+        duration = ogg_opus_duration_ms(path) if path and os.path.isfile(path) else 0
+        if active and audio.duration_ms > 0:
+            duration = audio.duration_ms
+        position = audio.position_ms if active else 0
+        fraction = (position / duration) if duration > 0 else 0.0
+
+        painter.setBrush(fg)
+        if playing:
+            gap = 4
+            bar_w = 4
+            h = 14
+            cx = btn.center().x()
+            cy = btn.center().y()
+            painter.drawRoundedRect(
+                QtCore.QRectF(cx - gap - bar_w, cy - h / 2, bar_w, h), 1, 1
+            )
+            painter.drawRoundedRect(
+                QtCore.QRectF(cx + gap, cy - h / 2, bar_w, h), 1, 1
+            )
+        else:
+            cx = btn.center().x() + 1
+            cy = btn.center().y()
+            tri = QtGui.QPolygonF(
+                [
+                    QtCore.QPointF(cx - 5, cy - 7),
+                    QtCore.QPointF(cx - 5, cy + 7),
+                    QtCore.QPointF(cx + 7, cy),
+                ]
+            )
+            painter.drawPolygon(tri)
+
+        seed = zlib.crc32(os.path.basename(path or item.file_name or "voice").encode())
+        count = 28
+        gap = 2.0
+        bar_w = max(2.0, (bars.width() - gap * (count - 1)) / count)
+        played = int(round(fraction * count))
+        for index in range(count):
+            height_ratio = 0.28 + ((seed >> (index % 24)) & 0xFF) / 255.0 * 0.72
+            h = bars.height() * height_ratio
+            x = bars.left() + index * (bar_w + gap)
+            y = bars.bottom() - h
+            color = QtGui.QColor(fg)
+            color.setAlpha(230 if index < played else 90)
+            painter.setBrush(color)
+            painter.drawRoundedRect(QtCore.QRectF(x, y, bar_w, h), 1.2, 1.2)
+
+        def _clock(ms: int) -> str:
+            total = max(0, int(ms)) // 1000
+            minutes, seconds = divmod(total, 60)
+            return f"{minutes}:{seconds:02d}"
+
+        label = _clock(position if active and position else duration)
+        if active and duration:
+            label = f"{_clock(position)} / {_clock(duration)}"
+        painter.setPen(fg)
+        small = self._meta_font(painter.font())
+        painter.setFont(small)
+        painter.drawText(
+            QtCore.QRectF(bars.left(), bars.bottom() + 1, bars.width() * 0.62, 16),
+            int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter),
+            label,
+        )
+        meta = _chat_item_delivery_meta_text(item)
+        if meta:
+            meta_color = QtGui.QColor(fg)
+            meta_color.setAlpha(self.META_ALPHA)
+            painter.setPen(meta_color)
+            painter.drawText(
+                QtCore.QRectF(bars.left(), bars.bottom() + 1, bars.width(), 16),
+                int(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter),
+                meta,
+            )
+
     def paint(
         self,
         painter: QtGui.QPainter,
@@ -3564,6 +3755,11 @@ class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
             return
 
         painter.save()
+
+        if voice_note_path_of(item):
+            self._paint_voice(painter, option, item)
+            painter.restore()
+            return
 
         if item.kind == "transfer":
             self._paint_transfer(painter, option, item)
@@ -4137,7 +4333,21 @@ class ChatItemDelegate(QtWidgets.QStyledItemDelegate):
         item = index.data(QtCore.Qt.ItemDataRole.DisplayRole)
         if not isinstance(item, ChatItem):
             return QtCore.QSize(0, 0)
-        
+
+        if voice_note_path_of(item):
+            cell_width = option.rect.width() if option.rect.width() > 0 else 600
+            font = option.font
+            meta_h = QtGui.QFontMetrics(self._meta_font(font)).height()
+            height = (
+                self.PADDING_Y * 2
+                + self.VOICE_BTN
+                + meta_h
+                + 6
+                + 2 * self.BUBBLE_OUTER_MARGIN_Y
+                + self.BUBBLE_SPACING_Y * 2
+            )
+            return QtCore.QSize(int(cell_width), int(height))
+
         if item.kind == "transfer":
             cell_width = option.rect.width() if option.rect.width() > 0 else 600
             # заголовок + прогресс-бар + размер + надпись Cancel
@@ -7580,9 +7790,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         delegate_palette = (
             dict(bubble_palette) if isinstance(bubble_palette, dict) else None
         )
-        self.chat_view.setItemDelegate(
-            ChatItemDelegate(self.chat_view, bubble_palette=delegate_palette)
+        self._chat_delegate = ChatItemDelegate(
+            self.chat_view, bubble_palette=delegate_palette
         )
+        self.chat_view.setItemDelegate(self._chat_delegate)
         chat_surface = QtWidgets.QWidget(self)
         chat_surface.setObjectName("ChatSurface")
         self._chat_surface = chat_surface
@@ -7743,7 +7954,10 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._chat_audio = ChatAudioPlayback(self)
         self._chat_audio_dock = ChatAudioDockWidget(self._chat_audio, chat_surface)
         chat_surface_layout.addWidget(self._chat_audio_dock, 0)
+        self._chat_delegate.set_audio_playback(self._chat_audio)
+        self._chat_audio.stateChanged.connect(self.chat_view.viewport().update)
         self.chat_view.audioPlayRequested.connect(self._play_chat_audio_item)
+        self.chat_view.voiceSeekRequested.connect(self._seek_chat_audio_item)
         self._jump_bottom_btn = QtWidgets.QToolButton(self.chat_view)
         self._jump_bottom_btn.setObjectName("ChatJumpBottomButton")
         self._jump_bottom_btn.setText("↓")
@@ -9692,6 +9906,24 @@ class ChatWindow(QtWidgets.QMainWindow):
         session_key = f"{item.timestamp}:{path}"
         title = os.path.basename(path)
         self._chat_audio.toggle(session_key=session_key, title=title, path=path)
+
+    @QtCore.pyqtSlot(object, float)
+    def _seek_chat_audio_item(self, item: ChatItem, fraction: float) -> None:
+        path = ChatListView.audio_path_for_item(item) or voice_note_path_of(item)
+        if not path or not os.path.isfile(path):
+            return
+        session_key = f"{item.timestamp}:{path}"
+        if not self._chat_audio.matches(session_key):
+            self._chat_audio.toggle(
+                session_key=session_key, title=os.path.basename(path), path=path
+            )
+        duration = self._chat_audio.duration_ms
+        if duration <= 0:
+            from i2pchat.core.voice_message import ogg_opus_duration_ms
+
+            duration = ogg_opus_duration_ms(path)
+        if duration > 0:
+            self._chat_audio.seek_to(int(duration * max(0.0, min(1.0, fraction))))
 
     def _on_jump_chat_bottom_clicked(self) -> None:
         self._chat_stick_to_bottom = True
@@ -11816,7 +12048,9 @@ class ChatWindow(QtWidgets.QMainWindow):
             # incoming transfers. Progress bar is a separate row so the final
             # "File received" can append at the end instead of replacing mid-list.
             self._transfer_is_image = is_image
-            if not info.is_sending and not is_image:
+            if not info.is_sending and not is_image and not _is_voice_note_name(
+                os.path.basename(info.filename)
+            ):
                 shown = os.path.basename(info.filename)
                 # Explicit start notice when core system line is off-chat (rare);
                 # skip if the previous row is already the same receive marker.
@@ -11938,19 +12172,23 @@ class ChatWindow(QtWidgets.QMainWindow):
                         ):
                             saved_fp = abs_fn
                         disp_name = os.path.basename(abs_fn)
-                        self._append_item(
-                            ChatItem(
-                                kind="success",
-                                timestamp=_utc_hms_now(),
-                                sender="FILE",
-                                text=(
-                                    f"✔ File received: {disp_name} ({info.size:,} bytes). "
-                                    "Open downloads folder"
+                        if _is_voice_note_name(disp_name) and saved_fp:
+                            kept = self._keep_voice_note(saved_fp, delete_source=False)
+                            self._append_incoming_voice(kept or saved_fp)
+                        else:
+                            self._append_item(
+                                ChatItem(
+                                    kind="success",
+                                    timestamp=_utc_hms_now(),
+                                    sender="FILE",
+                                    text=(
+                                        f"✔ File received: {disp_name} ({info.size:,} bytes). "
+                                        "Open downloads folder"
+                                    ),
+                                    open_folder_path=downloads_dir,
+                                    saved_file_path=saved_fp,
                                 ),
-                                open_folder_path=downloads_dir,
-                                saved_file_path=saved_fp,
-                            ),
-                        )
+                            )
                     else:
                         self.chat_model.update_item(
                             self._transfer_row,
@@ -14075,7 +14313,7 @@ class ChatWindow(QtWidgets.QMainWindow):
                             message_id=e.message_id,
                             saved_file_path=voice_path,
                             file_name=os.path.basename(voice_path) if voice_path else None,
-                            is_sending=bool(voice_path),
+                            is_sending=bool(voice_path) and e.kind == "me",
                             delivery_state=loaded_state,
                             delivery_route=e.delivery_route,
                             delivery_hint=e.delivery_hint,
@@ -14312,8 +14550,8 @@ class ChatWindow(QtWidgets.QMainWindow):
             return None
         return os.path.realpath(candidate)
 
-    def _keep_voice_note(self, src: str) -> str:
-        """Copy a finished recording into the profile so Stop cannot erase it."""
+    def _keep_voice_note(self, src: str, *, delete_source: bool = True) -> str:
+        """Copy a voice note into the profile so the bubble can play it later."""
         source = (src or "").strip()
         if not source or not os.path.isfile(source):
             return ""
@@ -14323,6 +14561,11 @@ class ChatWindow(QtWidgets.QMainWindow):
         name = os.path.basename(source)
         dest = os.path.join(root, name)
         if os.path.exists(dest):
+            try:
+                if os.path.samefile(source, dest):
+                    return dest
+            except OSError:
+                pass
             dest = os.path.join(root, f"{secrets.token_hex(4)}-{name}")
         try:
             shutil.copy2(source, dest)
@@ -14330,12 +14573,45 @@ class ChatWindow(QtWidgets.QMainWindow):
         except OSError:
             logger.exception("voice note copy failed")
             return source
-        try:
-            os.unlink(source)
-            os.rmdir(os.path.dirname(source))
-        except OSError:
-            pass
+        if delete_source:
+            try:
+                os.unlink(source)
+                os.rmdir(os.path.dirname(source))
+            except OSError:
+                pass
         return dest
+
+    def _append_incoming_voice(self, path: str) -> None:
+        """Peer voice note: a playable bubble, not a file-received banner."""
+        kept = (path or "").strip()
+        if not kept:
+            return
+        if self._history_enabled and self.core is not None:
+            if self._history_loaded_for_peer is None:
+                self._try_load_history()
+            if self._history_loaded_for_peer is not None:
+                self._history_entries.append(
+                    HistoryEntry(
+                        kind="peer",
+                        text="",
+                        ts=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        delivery_state=DELIVERY_STATE_DELIVERED,
+                        local_path=kept,
+                    )
+                )
+                self._history_dirty = True
+        self._append_item(
+            ChatItem(
+                kind="success",
+                timestamp=_utc_hms_now(),
+                sender="Peer",
+                text="",
+                saved_file_path=kept,
+                file_name=os.path.basename(kept),
+                is_sending=False,
+                delivery_state=DELIVERY_STATE_DELIVERED,
+            )
+        )
 
     def _pin_outgoing_voice(self, path: str, state: str, hint: str) -> None:
         text = tr("voice.bubble")
