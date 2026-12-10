@@ -4,6 +4,7 @@ Versioned release write-ups for I2PChat live in this directory (`docs/releases/`
 
 | Version | Notes |
 |--------|--------|
+| **1.8.0** | [RELEASE_1.8.0.md](RELEASE_1.8.0.md) — Voice notes, outbound file queue, optional block transfers; Opus bundled on desktop |
 | **1.7.2** | [RELEASE_1.7.2.md](RELEASE_1.7.2.md) — Text, receipts, and keepalives ahead of file chunks; history wipe deletes cached files; Android opens at the end, swipe-to-reply |
 | **1.7.1** | [RELEASE_1.7.1.md](RELEASE_1.7.1.md) — Call media E2E (I2C3); I2P-safe audio/video pacing; warm reuse of call DATAGRAM; 48 kHz voice and shorter playout |
 | **1.7.0** | [RELEASE_1.7.0.md](RELEASE_1.7.0.md) — Call quality + security parity (desktop/Android); one-way video/parity/LeaseSet warmup fixes; Android call safe insets and tap-to-expand video |
