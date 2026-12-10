@@ -103,9 +103,11 @@ Voice notes show up as inline bubbles in the chat (play, duration, delivery). On
 
 <img src="../screenshots/3.png" alt="Video call: peer camera off, local preview, mic, speaker, camera, screen, hang up" width="900" />
 
-Android uses the same chat: voice notes, files, and a microphone in the composer.
+Android uses the same chat: voice notes, files, and a microphone in the composer. The **Settings** tab shows your address, avatar, theme (system / light / dark), and chat palette.
 
 <img src="../screenshots/5.png" alt="Android chat with voice notes and a video file" width="280" />
+&nbsp;
+<img src="../screenshots/6.png" alt="Android Settings: address, switch profile, theme and palette" width="280" />
 
 ### 4. Actions bar (connection and profiles)
 

@@ -270,10 +270,10 @@ Practical notes:
   <img src="screenshots/2.png" alt="I2PChat desktop Status: ready to chat, tunnels, BlindBox, events" width="900" /><br>
   <img src="screenshots/3.png" alt="I2PChat video call" width="900" /><br>
   <img src="screenshots/4.png" alt="I2PChat TUI" width="900" /><br>
-  <img src="screenshots/5.png" alt="I2PChat Android chat with voice notes" width="280" />
+  <img src="screenshots/5.png" alt="I2PChat Android chat with voice notes" width="280" />&nbsp;<img src="screenshots/6.png" alt="I2PChat Android Settings: address, theme, palette" width="280" />
 </p>
 
-Desktop chat, Status, and a video call; the Textual TUI; Android chat. The same shots sit next to those sections in [**MANUAL_EN.md**](docs/MANUAL_EN.md) / [**MANUAL_RU.md**](docs/MANUAL_RU.md).
+Desktop chat, Status, and a video call; the Textual TUI; Android chat and Settings. The same shots sit next to those sections in [**MANUAL_EN.md**](docs/MANUAL_EN.md) / [**MANUAL_RU.md**](docs/MANUAL_RU.md).
 
 ### 🛠 Running from source
 
