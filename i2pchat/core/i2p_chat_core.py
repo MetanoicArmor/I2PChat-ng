@@ -2998,7 +2998,12 @@ class I2PChatCore:
                     pass
 
     async def send_control_to_peer(self, peer_addr: str, signal: str) -> bool:
-        """Send an authenticated ``__SIGNAL__:…`` frame to a specific live peer."""
+        """Send an authenticated ``__SIGNAL__:…`` frame to a specific live peer.
+
+        True means the frame was written, or queued ahead of an in-progress
+        file transfer. Call signaling treats a missing return as failure, so
+        this must stay the only definition and must return a bool.
+        """
         peer = self._normalize_peer_addr(peer_addr or "")
         if not peer or not signal:
             return False
@@ -3006,12 +3011,19 @@ class I2PChatCore:
         if writer is None:
             return False
         try:
-            writer.write(
-                self.frame_message("S", f"__SIGNAL__:{signal}", peer_id=fpid)
+            sess = self._session_view_for_peer_route(peer)
+            await self._send_live_frame(
+                writer,
+                sess,
+                "S",
+                f"__SIGNAL__:{signal}",
+                peer_id=fpid,
+                priority=True,
+                wait=False,
             )
-            await writer.drain()
             return True
         except Exception:
+            logger.debug("send_control_to_peer failed", exc_info=True)
             return False
 
     def get_call_manager(self):
@@ -9654,15 +9666,6 @@ class I2PChatCore:
             await self.send_control_to_peer(peer, "CAPS|blocks=1")
         except Exception:
             logger.debug("block caps announce failed", exc_info=True)
-
-    async def send_control_to_peer(self, peer: str, signal: str) -> None:
-        writer, fpid, _ = self._writer_frame_peer_and_text_acks(peer)
-        if writer is None:
-            return
-        sess = self._session_view_for_peer_route(peer)
-        await self._send_live_frame(
-            writer, sess, "S", f"__SIGNAL__:{signal}", peer_id=fpid, priority=True, wait=False
-        )
 
     def note_block_caps(self, peer: str) -> None:
         try:

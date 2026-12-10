@@ -1244,7 +1244,15 @@ class CallOverlayWidget(QtWidgets.QWidget):
             self._start_media()
         except Exception as exc:
             self._set_action_buttons_enabled(True)
-            QtWidgets.QMessageBox.warning(self.window(), tr("call.title"), str(exc))
+            # Modal dialogs re-enter the Qt loop while this coroutine is still
+            # the running asyncio task and trip "Cannot enter into task".
+            message = str(exc)
+            QtCore.QTimer.singleShot(
+                0,
+                lambda: QtWidgets.QMessageBox.warning(
+                    self.window(), tr("call.title"), message
+                ),
+            )
             # Call may already be ended; if still incoming, restore buttons.
             phase = ""
             want_video = False
