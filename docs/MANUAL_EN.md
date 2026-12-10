@@ -6,8 +6,6 @@ This guide matches **I2PChat 1.3.0** (see [`VERSION`](../VERSION) at the reposit
 
 When you start the GUI **without** passing a profile name, the profile chooser appears:
 
-<img src="../screenshots/3.png" alt="Choose profile dialog" width="420" />
-
 - window title: **I2PChat**;
 - subtitle: **Choose profile**;
 - hint: `Use random_address for a one-time session, or enter a name to save your identity.`
@@ -58,7 +56,7 @@ After choosing or typing a name, press **OK** to continue or **Cancel** to close
 
 After you choose a profile, the main chat window opens:
 
-<img src="../screenshots/1.png" alt="I2PChat main window: chat area, input, actions bar" width="900" />
+<img src="../screenshots/1.png" alt="I2PChat main window: contacts, chat, voice notes, microphone" width="900" />
 
 - **Window title** — `I2PChat @ <profile_name>` (e.g. `I2PChat @ alice`).
 - **Status row** — at the top, above the chat: full line includes `Net`, profile (`Prof`), `Link`, `Peer`, `Stored`, `Secure`, current send route (`Send:*`), **BlindBox** state (human‑readable), and `ACKdrop`.  
@@ -86,6 +84,8 @@ The **Saved peers** strip on the **left** is your local **contact book** for the
 
 The app opens on the **Status** page so you can see whether the messenger is ready. In the GUI, click the status line at the bottom to open it again (the same click returns to the chat); **Chats →** or clicking a contact also returns to the conversation. On Android it is the first bottom tab (**Status / Chats / Settings**); in the TUI it is shown at startup and toggled with **F9** (close with **F9** or **Esc**).
 
+<img src="../screenshots/2.png" alt="Desktop Status: Ready to chat, I2P router, SAM, tunnels, address, BlindBox, events and verbose log" width="900" />
+
 - **Readiness checklist**: I2P router (built-in i2pd or system router), router connection (SAM), tunnels, your address, BlindBox offline delivery. The header reads "Ready to chat" once everything is fine.
 - **Problem and what to do**: when the router is unreachable you get actionable advice. For a system i2pd: make sure the router is running, SAM is enabled, and the host and port are correct. For the built-in i2pd the app reads its log and names the cause: reseed failed (check the internet connection and clock sync, use a proxy on first start, or reseed manually if your provider blocks it), clock skew, port in use, no network. **Router settings** and (for the built-in i2pd) **Restart** buttons are next to the advice.
 - **Events** — a short log of plain-language notices.
@@ -94,6 +94,18 @@ The app opens on the **Status** page so you can see whether the messenger is rea
 The link state of each contact is shown next to the contact instead of chat messages: a green dot means connected, yellow means connecting. In the TUI it appears in the status bar next to the peer address.
 
 **TUI input:** **Enter** sends; a new line is **Shift+Enter**, **Alt+Enter**, or **Ctrl+J**. **Ctrl+Enter** also inserts a new line, but only in terminals that report it separately from Enter (kitty keyboard protocol); most terminals send it as a plain Enter. **Ctrl+S** still sends. The compose box grows with text up to about six lines. The transcript follows new lines while you stay at the bottom; scroll up to pause follow mode, then **Ctrl+End** (footer: **Bottom**) jumps to the latest line and resumes it.
+
+<img src="../screenshots/4.png" alt="I2PChat TUI: chat transcript, compose field, and function-key footer" width="900" />
+
+#### 3.3. Voice notes and calls
+
+Voice notes show up as inline bubbles in the chat (play, duration, delivery). On the desktop, the microphone next to **Send** records one. The phone and video buttons on the status row start an audio or video call with the open contact.
+
+<img src="../screenshots/3.png" alt="Video call: peer camera off, local preview, mic, speaker, camera, screen, hang up" width="900" />
+
+Android uses the same chat: voice notes, files, and a microphone in the composer.
+
+<img src="../screenshots/5.png" alt="Android chat with voice notes and a video file" width="280" />
 
 ### 4. Actions bar (connection and profiles)
 
@@ -126,8 +138,6 @@ All controls in the bar have the same height and are laid out in a single row.
 
 Click the **`⋯`** button or press **Ctrl+.** (Windows/Linux) / **⌘+.** (macOS) to open or close the same popup menu; the button tooltip includes the **Shortcut:** line. The menu lists profile and connection actions:
 
-<img src="../screenshots/2.png" alt="More actions menu (⋯): load profile, send picture/file, BlindBox diagnostics, profile and history backup, lock and trust, history and privacy, notification toggles" width="320" />
-
 - **Load profile (.dat)** — open a file dialog to load a profile from a `.dat` file.
 - **Send picture** — send an image (PNG/JPEG/WebP) to the connected peer; shown inline.
 - **Send file** — send any file as a document (including images); not shown as an inline picture.
@@ -146,10 +156,6 @@ Click the **`⋯`** button or press **Ctrl+.** (Windows/Linux) / **⌘+.** (macO
 - **Privacy mode: ON/OFF** — when ON: tray toasts omit message body text (title may still name the peer); while this window is focused, tray toasts and notification sounds are suppressed (including for other chats). When OFF, those behaviours are disabled. Label shows current state.
 - **Enter sends message: ON/OFF** — when **ON**: **Enter** sends the message, **Shift+Enter** inserts a new line (**Ctrl/⌘+Enter** still sends). When **OFF**: **Enter** inserts a new line, **Shift+Enter** also inserts a new line, and **Ctrl+Enter** sends (**on macOS: Command+Enter or Ctrl+Enter**). The compose placeholder text updates accordingly; the choice is persisted for the profile (see **`ui_prefs.json`**).
 - **Notification sound: ON/OFF** — enable or mute the incoming-message sound path when it would otherwise play (custom sound path is kept when off; Privacy mode can still mute sound while the window is focused).
-
-Example **I2P router** dialog (**⋯ → I2P router…** / **Ctrl/Cmd+R**):
-
-<img src="../screenshots/8.png" alt="I2P router dialog: choose system or bundled i2pd backend, adjust ports, open router paths, restart bundled router" width="900" />
 
 #### 4.2. Peer address field
 
@@ -258,8 +264,6 @@ Transfer progress is displayed in the chat area as messages like:
 <filename>: <received>/<size> bytes
 ```
 
-<img src="../screenshots/4.png" alt="Desktop Status: Ready to chat, I2P tunnels, BlindBox, events log" width="900" />
-
 On the receiving side:
 
 - an **`Incoming file`** dialog is shown first:
@@ -275,8 +279,6 @@ On the receiving side:
 - if a file with the same name already exists in `downloads`, the new file is saved as `<name> (1).<ext>`, `<name> (2).<ext>`, etc. without overwriting.
 
 The **`Send picture`** item works the same way but is intended for images (PNG, JPEG, or WebP) and is shown inline in the chat. **`Send file`** always sends as a document (even PNG/JPEG/WebP): the peer sees a file attachment, not an inline picture. Drag-and-drop and clipboard paste of images still use the picture path.
-
-<img src="../screenshots/5.png" alt="Emoji picker (smiley grid) next to the compose field" width="380" />
 
 #### 4.7. `Lock to peer` button
 
@@ -368,13 +370,9 @@ Using this button you can:
 - **Text groups:** offline delivery to a group does **not** use a separate “group-wide” BlindBox key. Each copy is sent to **every** other member over the **same bilateral** BlindBox channel as direct chat with that peer: you need a **BlindBox root** with each such member (typically after at least one successful secure live 1:1 session). Peers currently connected may receive via live; others are queued via BlindBox when the pairwise material exists. After you send, the group feed shows a delivery summary; per-member failures add a **Details** line with the reason (for example `blindbox-await-root`).
 - **Group invites:** any current member can **Copy invite** (group context menu) to get an opaque shareable token (same out-of-band trust model as copying your address). The string does not show the group title or member addresses. The recipient uses **⋯ → Join group via invite…** (or TUI `/group join …` / F8 **Join invite**) to redeem it. Joining creates the local group from the invite snapshot and announces `op=join` to existing members. Invites are multi-use; there is no revoke/TTL in this release.
 
-Example **BlindBox diagnostics** window (**⋯ → BlindBox diagnostics**): telemetry summary, editable replica endpoints (when allowed), per-replica auth, and **Example server…** / **Save and restart**.
-
-<img src="../screenshots/6.png" alt="BlindBox diagnostics window: summary text, replica endpoints, auth block, Example server and Save and restart" width="900" />
+**BlindBox diagnostics** (**⋯ → BlindBox diagnostics**): telemetry summary, editable replica endpoints (when allowed), per-replica auth, and **Example server…** / **Save and restart**.
 
 **Blind Box setup examples** (**BlindBox diagnostics → Example server…**): tabbed notes and sources (e.g. **`install.sh`** / **I2pd**), plus **Get install** (save the script) and **Copy curl** (one-liner to fetch and run it on a server) for rolling your own replica.
-
-<img src="../screenshots/9.png" alt="Blind Box setup examples: install.sh tab, Get install and Copy curl for custom replica deployment" width="900" />
 
 #### 4.10. `Forget pinned peer key` action (`⋯` menu)
 

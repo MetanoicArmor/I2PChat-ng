@@ -31,18 +31,6 @@ Stable release with file and image transfer improvements, delivery confirmation,
 
 ---
 
-### 📸 Screenshots
-
-**File transfer (sending)**
-
-<img src="https://github.com/MetanoicArmor/I2PChat/raw/main/screenshots/4.png" width="700" alt="File transfer" />
-
-**Received image in chat**
-
-<img src="https://github.com/MetanoicArmor/I2PChat/raw/main/screenshots/5.png" width="700" alt="Received image" />
-
----
-
 ### 🌐 Cross-platform I2P Chat Client
 
 **One app. Three platforms. No Python required.**

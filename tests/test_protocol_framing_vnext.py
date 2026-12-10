@@ -820,7 +820,16 @@ class ProtocolFramingVnextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any("File transfer incomplete" in e for e in errors))
                 self.assertIsNone(ls.incoming_file)
                 self.assertIsNone(ls.incoming_info)
-                self.assertEqual(os.listdir(tmp_dir), [])
+                # A short E is not an ACK. The partial stays so the next
+                # session can ask the sender to continue from this offset.
+                parked = os.listdir(tmp_dir)
+                self.assertEqual(parked, ["safe.bin"])
+                with open(os.path.join(tmp_dir, "safe.bin"), "rb") as parked_file:
+                    self.assertEqual(parked_file.read(), b"ab")
+                self.assertEqual(
+                    core._file_resume_by_peer.get(k),
+                    (os.path.join(tmp_dir, "safe.bin"), 2, 4),
+                )
                 self.assertNotIn(b"FILE_ACK", bytes(writer.buf))
         finally:
             self._restore_crypto_identity(patched_module, original_crypto)
