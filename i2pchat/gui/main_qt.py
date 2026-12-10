@@ -9898,7 +9898,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         btn.move(x, y)
         btn.raise_()
 
-    @QtCore.pyqtSlot()
+    @QtCore.pyqtSlot(object)
     def _play_chat_audio_item(self, item: ChatItem) -> None:
         path = ChatListView.audio_path_for_item(item)
         if not path or not os.path.isfile(path):
