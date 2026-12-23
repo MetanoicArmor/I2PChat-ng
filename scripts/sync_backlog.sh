@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-DEFAULT_REPOSITORY="MetanoicArmor/I2PChat"
+DEFAULT_REPOSITORY="papanya02/wisp"
 
 usage() {
   cat <<'EOF'
@@ -21,7 +21,7 @@ Environment:
   GITHUB_REPOSITORY  Optional fallback target repository.
 
 If no repository is provided, the wrapper uses GITHUB_REPOSITORY or
-MetanoicArmor/I2PChat by default.
+papanya02/wisp by default.
 EOF
 }
 

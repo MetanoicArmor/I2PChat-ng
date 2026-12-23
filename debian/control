@@ -1,7 +1,7 @@
 Source: i2pchat
 Section: net
 Priority: optional
-Maintainer: I2PChat Packaging Team <packaging@i2pchat.invalid>
+Maintainer: WISP Packaging Team <packaging@wisp.invalid>
 Build-Depends:
  debhelper-compat (= 13),
  dh-python,
@@ -10,9 +10,9 @@ Build-Depends:
  python3-hatchling
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
-Homepage: https://github.com/MetanoicArmor/I2PChat
-Vcs-Browser: https://github.com/MetanoicArmor/I2PChat
-Vcs-Git: https://github.com/MetanoicArmor/I2PChat.git
+Homepage: https://github.com/papanya02/wisp
+Vcs-Browser: https://github.com/papanya02/wisp
+Vcs-Git: https://github.com/papanya02/wisp.git
 
 Package: python3-i2pchat
 Section: python
@@ -33,7 +33,7 @@ Depends:
  python3-qasync,
  python3-rich,
  python3-textual
-Description: I2PChat shared Python runtime
+Description: WISP shared Python runtime
  Experimental peer-to-peer chat client for the I2P anonymity network.
  .
  This package contains the shared Python modules and entry points used by the
@@ -48,7 +48,7 @@ Depends:
 Description: peer-to-peer chat client for the I2P network (GUI integration)
  Experimental peer-to-peer chat client for the I2P anonymity network.
  .
- This package provides desktop integration for the graphical I2PChat frontend.
+ This package provides desktop integration for the graphical WISP frontend.
 
 Package: i2pchat-tui
 Architecture: all

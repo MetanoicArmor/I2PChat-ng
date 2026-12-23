@@ -1,4 +1,4 @@
-# I2PChat codebase map
+# WISP codebase map
 
 This document is a low-risk navigation guide for the current repository layout.
 All application code lives under `i2pchat/`; the repo root keeps tooling and
@@ -94,7 +94,7 @@ User interfaces and UI entrypoints.
 - `i2pchat/gui/chat_python.py` — Textual TUI (реализация; запуск: `python -m i2pchat.tui`)
 - `i2pchat/gui/__main__.py` — package-first GUI entrypoint (`python -m i2pchat.gui`)
 - `i2pchat/run_gui.py` — Qt launcher, PyInstaller entry on Linux/macOS / primary exe on Windows
-- `i2pchat/run_tui.py` — TUI launcher for PyInstaller (второй бинарник `I2PChat-tui` / `I2PChat-tui.exe`, `console=True`)
+- `i2pchat/run_tui.py` — TUI launcher for PyInstaller (второй бинарник `WISP-tui` / `WISP-tui.exe`, `console=True`)
 - `i2pchat/tui.py` — short TUI launcher (`python -m i2pchat.tui`; delegates to `chat_python`)
 
 ### `i2pchat/presentation`
@@ -142,7 +142,7 @@ PyInstaller uses [`run_gui.py`](../i2pchat/run_gui.py) as the analyzed script (s
 ## Tests and tooling
 
 - `tests/` - unit, regression, and GUI smoke tests
-- `I2PChat.spec` - PyInstaller spec (entry: `i2pchat/run_gui.py`)
+- `WISP.spec` - PyInstaller spec (entry: `i2pchat/run_gui.py`)
 - `build-linux.sh`, `build-macos.sh`, `build-windows.ps1` - release packaging
 - `flake.nix` - Nix packaging / dev shell
 - `docs/PROTOCOL.md` - network protocol reference

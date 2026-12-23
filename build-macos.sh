@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="I2PChat"
+APP_NAME="WISP"
 VENV_DIR=".venv"
 BLINDBOX_INSTALL_SRC="i2pchat/blindbox/daemon/install/install.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -103,11 +103,11 @@ echo "==> Building bundled libopus"
 "${PYTHON_CMD}" scripts/stage_bundled_opus.py
 "${PYTHON_CMD}" -m pip install -q av 2>/dev/null || true
 
-echo "==> Собираю GUI (PyInstaller I2PChat.spec)"
+echo "==> Собираю GUI (PyInstaller WISP.spec)"
 rm -rf "dist/${APP_NAME}" "build/${APP_NAME}"
-"${PYTHON_CMD}" -m PyInstaller --clean -y I2PChat.spec
+"${PYTHON_CMD}" -m PyInstaller --clean -y WISP.spec
 
-echo "==> Собираю I2PChat.app"
+echo "==> Собираю WISP.app"
 rm -rf "dist/${APP_NAME}.app"
 mkdir -p \
   "dist/${APP_NAME}.app/Contents/MacOS" \
@@ -116,7 +116,7 @@ mkdir -p \
 # PyInstaller onedir inside a .app must follow Apple/PyInstaller layout:
 #   Contents/MacOS/<exe>          — real Mach-O (required for TCC Camera/Mic)
 #   Contents/Frameworks/…         — former _internal/ (bootloader looks here, NOT MacOS/_internal)
-#   Contents/Resources/I2PChat.icns
+#   Contents/Resources/WISP.icns
 #
 # A shell wrapper in MacOS/ that exec's Resources/... never registers under
 # System Settings → Privacy → Camera. Dumping the whole onedir into MacOS/
@@ -143,14 +143,17 @@ if [ -f "vendor/i2pd/${I2PD_DARWIN_VENDOR_SUB}/i2pd" ]; then
     cp "$dy" "${I2PD_APP_VENDOR}/"
   done
   shopt -u nullglob
+  if [ -f "vendor/i2pd/i2pd.sha256" ]; then
+    cp "vendor/i2pd/i2pd.sha256" "dist/${APP_NAME}.app/Contents/MacOS/vendor/i2pd/i2pd.sha256"
+  fi
 else
   echo "==> No local bundled macOS i2pd found (ensure_bundled_i2pd clones https://github.com/MetanoicArmor/i2pchat-bundled-i2pd by default, or run ./scripts/fetch_bundled_i2pd.sh --from …)"
 fi
-if [ -f "I2PChat.icns" ]; then
-  cp "I2PChat.icns" "dist/${APP_NAME}.app/Contents/Resources/I2PChat.icns"
+if [ -f "WISP.icns" ]; then
+  cp "WISP.icns" "dist/${APP_NAME}.app/Contents/Resources/WISP.icns"
 else
-  echo "WARNING: I2PChat.icns not found, fallback to icon.png"
-  cp "icon.png" "dist/${APP_NAME}.app/Contents/Resources/I2PChat.icns"
+  echo "WARNING: WISP.icns not found, fallback to icon.png"
+  cp "icon.png" "dist/${APP_NAME}.app/Contents/Resources/WISP.icns"
 fi
 
 # Info.plist
@@ -160,13 +163,13 @@ cat > "dist/${APP_NAME}.app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
-	<string>I2PChat</string>
+	<string>WISP</string>
 	<key>CFBundleIconFile</key>
-	<string>I2PChat.icns</string>
+	<string>WISP.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>net.i2pchat.I2PChat</string>
+	<string>org.wisp.messenger</string>
 	<key>CFBundleName</key>
-	<string>I2PChat</string>
+	<string>WISP</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -174,29 +177,29 @@ cat > "dist/${APP_NAME}.app/Contents/Info.plist" <<PLIST
 	<key>LSMinimumSystemVersion</key>
 	<string>10.13</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>I2PChat uses the microphone for audio and video calls with your contacts.</string>
+	<string>WISP uses the microphone for audio and video calls with your contacts.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>I2PChat uses the camera for video calls with your contacts.</string>
+	<string>WISP uses the camera for video calls with your contacts.</string>
 </dict>
 </plist>
 PLIST
 
 # Ad-hoc sign so TCC associates Camera/Microphone with CFBundleIdentifier.
 # Must bind Info.plist + seal Resources; a bare `codesign -s - App.app` leaves
-# Info.plist unbound and Privacy → Camera never lists I2PChat. Nested
+# Info.plist unbound and Privacy → Camera never lists WISP. Nested
 # Frameworks data dirs (PIL/.dylibs, *.dist-info, …) need stub Info.plist —
 # see scripts/codesign_macos_app.sh.
 if command -v codesign >/dev/null 2>&1; then
   bash "$(pwd)/scripts/codesign_macos_app.sh" \
     "dist/${APP_NAME}.app" \
-    "net.i2pchat.I2PChat" || \
+    "org.wisp.messenger" || \
     echo "WARNING: codesign of .app failed (launch may still work; Camera TCC may not)"
 fi
 
 echo
 echo "✔ GUI собран: dist/${APP_NAME}.app (${ARCH_SUFFIX})"
 
-ZIP_FILE="I2PChat-macOS-${ARCH_SUFFIX}-v${RELEASE_VERSION}.zip"
+ZIP_FILE="WISP-macOS-${ARCH_SUFFIX}-v${RELEASE_VERSION}.zip"
 rm -f "${ZIP_FILE}"
 ZIP_STAGE="dist/${APP_NAME}-macOS-${ARCH_SUFFIX}-bundle"
 rm -rf "${ZIP_STAGE}"
@@ -209,22 +212,22 @@ ditto -c -k --sequesterRsrc --keepParent "${ZIP_STAGE}" "${ZIP_FILE}"
 rm -rf "${ZIP_STAGE}"
 echo "✔ Packed ${ZIP_FILE}"
 
-echo "==> Собираю slim TUI-only onedir (I2PChat-tui.spec, без PyQt6)"
-"${PYTHON_CMD}" -m PyInstaller --clean -y I2PChat-tui.spec
+echo "==> Собираю slim TUI-only onedir (WISP-tui.spec, без PyQt6)"
+"${PYTHON_CMD}" -m PyInstaller --clean -y WISP-tui.spec
 
-# TUI-only zip: отдельный slim onedir из dist/I2PChat-tui (не копия GUI-бандла из .app)
-TUI_ZIP="I2PChat-macOS-${ARCH_SUFFIX}-tui-v${RELEASE_VERSION}.zip"
+# TUI-only zip: отдельный slim onedir из dist/WISP-tui (не копия GUI-бандла из .app)
+TUI_ZIP="WISP-macOS-${ARCH_SUFFIX}-tui-v${RELEASE_VERSION}.zip"
 TUI_STAGE="dist/${APP_NAME}-macOS-${ARCH_SUFFIX}-tui-stage"
 rm -rf "${TUI_STAGE}"
-mkdir -p "${TUI_STAGE}/I2PChat"
-cp "dist/${APP_NAME}-tui/${APP_NAME}-tui" "${TUI_STAGE}/I2PChat/"
-cp -R "dist/${APP_NAME}-tui/_internal" "${TUI_STAGE}/I2PChat/_internal"
+mkdir -p "${TUI_STAGE}/WISP"
+cp "dist/${APP_NAME}-tui/${APP_NAME}-tui" "${TUI_STAGE}/WISP/"
+cp -R "dist/${APP_NAME}-tui/_internal" "${TUI_STAGE}/WISP/_internal"
 if [ -d "dist/${APP_NAME}-tui/vendor" ]; then
-  cp -R "dist/${APP_NAME}-tui/vendor" "${TUI_STAGE}/I2PChat/vendor"
+  cp -R "dist/${APP_NAME}-tui/vendor" "${TUI_STAGE}/WISP/vendor"
 fi
 cat > "${TUI_STAGE}/i2pchat-tui" <<'EOF'
 #!/bin/sh
-# Resolve symlinks (e.g. Homebrew copies this to bin while I2PChat/ lives under opt).
+# Resolve symlinks (e.g. Homebrew copies this to bin while WISP/ lives under opt).
 SCRIPT="$0"
 while [ -h "$SCRIPT" ]; do
   LINK="$(readlink "$SCRIPT" 2>/dev/null || true)"
@@ -234,15 +237,15 @@ while [ -h "$SCRIPT" ]; do
   esac
 done
 HERE="$(cd "$(dirname "$SCRIPT")" && pwd)"
-if [ ! -x "$HERE/I2PChat/I2PChat-tui" ]; then
+if [ ! -x "$HERE/WISP/WISP-tui" ]; then
   for P in "/opt/homebrew/opt/i2pchat-tui" "/usr/local/opt/i2pchat-tui"; do
-    if [ -x "$P/I2PChat/I2PChat-tui" ]; then
+    if [ -x "$P/WISP/WISP-tui" ]; then
       HERE="$P"
       break
     fi
   done
 fi
-exec "$HERE/I2PChat/I2PChat-tui" "$@"
+exec "$HERE/WISP/WISP-tui" "$@"
 EOF
 chmod +x "${TUI_STAGE}/i2pchat-tui"
 rm -f "${TUI_ZIP}"

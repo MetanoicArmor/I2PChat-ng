@@ -50,10 +50,14 @@ class ReleaseIndexParseTests(unittest.TestCase):
         )
 
     def test_release_zip_re_rejects_bad_names(self) -> None:
-        self.assertIsNone(ri.RELEASE_ZIP_RE.match("I2PChat-Linux-x86_64-v1.0.1.zip"))
-        self.assertIsNone(ri.RELEASE_ZIP_RE.match("I2PChat-linux-x86_64-1.0.1.zip"))
+        self.assertIsNone(ri.RELEASE_ZIP_RE.match("WISP-Linux-x86_64-v1.0.1.zip"))
+        self.assertIsNone(ri.RELEASE_ZIP_RE.match("WISP-linux-x86_64-1.0.1.zip"))
         self.assertIsNotNone(
-            ri.RELEASE_ZIP_RE.match("I2PChat-windows-x64-v1.0.1.zip")
+            ri.RELEASE_ZIP_RE.match("WISP-windows-x64-v1.0.1.zip")
+        )
+        # Legacy I2PChat-* assets stay recognized for upgrade compatibility.
+        self.assertIsNotNone(
+            ri.RELEASE_ZIP_RE.match("I2PChat-linux-x86_64-v1.0.1.zip")
         )
 
     def test_compare_version_strings(self) -> None:
@@ -188,10 +192,10 @@ class GithubReleaseIndexTests(unittest.TestCase):
     def test_default_points_at_github_releases(self) -> None:
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("I2PCHAT_RELEASES_PAGE_URL", None)
-            self.assertIn("api.github.com/repos/MetanoicArmor/I2PChat-ng/releases", ri.releases_page_url())
+            self.assertIn("api.github.com/repos/papanya02/wisp/releases", ri.releases_page_url())
             self.assertEqual(
                 ri.downloads_page_url(),
-                "https://github.com/MetanoicArmor/I2PChat-ng/releases",
+                "https://github.com/papanya02/wisp/releases",
             )
 
     def test_github_json_lists_the_platform_zip(self) -> None:

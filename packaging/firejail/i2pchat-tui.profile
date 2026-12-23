@@ -1,4 +1,4 @@
-# Firejail profile for I2PChat TUI (Textual terminal frontend)
+# Firejail profile for WISP TUI (Textual terminal frontend)
 # Description: Peer-to-peer chat client for the I2P network (terminal)
 # This file is overwritten after every install/update
 #
@@ -8,8 +8,7 @@
 #   - AUR i2pchat-tui-ng-git / Debian source package: python launcher
 #
 # Network model (informational; not enforced per port by firejail):
-#   - SAM bridge (system router): 127.0.0.1:7656
-#   - SAM bridge (bundled i2pd):  127.0.0.1:17656
+#   - SAM bridge (WISP default, bundled or explicit external): 127.0.0.1:7656
 #   - bundled i2pd HTTP/SOCKS proxy: 127.0.0.1:14444 / 127.0.0.1:14447
 #   - bundled i2pd web console:      127.0.0.1:17070
 #   - bundled i2pd I2P transport traffic (internet)
@@ -19,7 +18,9 @@ include i2pchat-tui.local
 # Persistent global definitions
 include globals.local
 
-noblacklist ${HOME}/.i2pchat
+noblacklist ${HOME}/.wisp
+# Legacy pre-WISP data (migration only; keep hidden unless whitelisted below).
+#noblacklist ${HOME}/.i2pchat
 # Optional: custom download dirs configured in the UI.
 #noblacklist ${HOME}/Downloads
 
@@ -32,8 +33,10 @@ include disable-programs.local
 include disable-programs.inc
 include disable-xdg.inc
 
-mkdir ${HOME}/.i2pchat
-whitelist ${HOME}/.i2pchat
+mkdir ${HOME}/.wisp
+whitelist ${HOME}/.wisp
+# One-time legacy migration on first launch:
+#whitelist ${HOME}/.i2pchat
 # python-keyring file fallback when no Secret Service is available.
 whitelist ${HOME}/.local/share/python_keyring
 include whitelist-common.inc

@@ -1,5 +1,5 @@
 """
-Парсинг страницы релизов I2PChat и сравнение версий с локальной (файл VERSION).
+Парсинг страницы релизов WISP и сравнение версий с локальной (файл VERSION).
 
 HTTP к *.i2p: если в окружении нет http_proxy/HTTP_PROXY (и системных прокси из getproxies),
 по умолчанию используется локальный прокси I2P ``http://127.0.0.1:4444``.
@@ -19,20 +19,20 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
-GITHUB_RELEASES_REPO = "MetanoicArmor/I2PChat-ng"
+GITHUB_RELEASES_REPO = "papanya02/wisp"
 DEFAULT_DOWNLOADS_PAGE_URL = f"https://github.com/{GITHUB_RELEASES_REPO}/releases"
 DEFAULT_RELEASES_PAGE_URL = (
     f"https://api.github.com/repos/{GITHUB_RELEASES_REPO}/releases?per_page=30"
 )
 
-# Строго под имена вида I2PChat-linux-x86_64-v1.0.1.zip
+# Строго под имена вида WISP-linux-x86_64-v1.0.1.zip (legacy I2PChat-* also accepted)
 RELEASE_ZIP_RE = re.compile(
-    r"^I2PChat-(?P<platform>linux|macOS|windows)-(?P<arch>[A-Za-z0-9_]+)-"
+    r"^(?:WISP|I2PChat)-(?P<platform>linux|macOS|windows)-(?P<arch>[A-Za-z0-9_]+)-"
     r"v(?P<version>\d+\.\d+\.\d+)\.zip$"
 )
 
 # Грубый поиск кандидатов в HTML (href, текст листинга).
-ZIP_CANDIDATE_RE = re.compile(r"I2PChat-[^\s\"'<>]+\.zip")
+ZIP_CANDIDATE_RE = re.compile(r"(?:WISP|I2PChat)-[^\s\"'<>]+\.zip")
 
 # Верхняя граница размера страницы со списком релизов.
 MAX_UPDATE_PAGE_BYTES = 4 * 1024 * 1024
@@ -84,7 +84,7 @@ def _opener_for_update_fetch(
     For ``.i2p`` hosts the request MUST go through an I2P HTTP proxy on
     loopback. A clearnet system/env proxy (or direct connection with clearnet
     DNS) would leak the ``.i2p`` lookup and the fact that this host runs
-    I2PChat, so such proxies are ignored and the default local I2P proxy
+    WISP, so such proxies are ignored and the default local I2P proxy
     (127.0.0.1:4444) is used instead. Only an explicit
     ``I2PCHAT_UPDATE_HTTP_PROXY`` (or ``proxy_url``) can override this, and for
     ``.i2p`` it must itself be a loopback proxy.
@@ -148,26 +148,26 @@ def downloads_page_url() -> str:
 
 def expected_artifact_prefix() -> Optional[str]:
     """
-    Префикс имени ZIP без версии, например I2PChat-linux-x86_64.
+    Префикс имени ZIP без версии, например WISP-linux-x86_64.
     None — неподдерживаемая комбинация ОС/архитектуры.
     """
     plat = sys.platform
     machine = platform.machine().lower()
     if plat == "linux":
         if machine in ("x86_64", "amd64"):
-            return "I2PChat-linux-x86_64"
+            return "WISP-linux-x86_64"
         if machine in ("aarch64", "arm64"):
-            return "I2PChat-linux-aarch64"
+            return "WISP-linux-aarch64"
         return None
     if plat == "darwin":
         if machine == "arm64":
-            return "I2PChat-macOS-arm64"
+            return "WISP-macOS-arm64"
         if machine == "x86_64":
-            return "I2PChat-macOS-x64"
+            return "WISP-macOS-x64"
         return None
     if plat == "win32":
         if machine in ("amd64", "x86_64", "arm64"):
-            return "I2PChat-windows-x64"
+            return "WISP-windows-x64"
         return None
     return None
 
@@ -248,7 +248,7 @@ def fetch_releases_page(
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "I2PChat-update-check/1.0",
+            "User-Agent": "WISP-update-check/1.0",
             "Accept": "application/vnd.github+json",
         },
         method="GET",

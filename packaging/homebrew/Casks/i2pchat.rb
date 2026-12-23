@@ -1,29 +1,29 @@
 cask "i2pchat" do
-  version "1.8.0"
+  version "1.8.0" # update to the first published WISP release
 
   on_arm do
-    sha256 "228b8fb0be8f4de8b152b7e69b99c2faa5f48f0a8d079bca719ef18ad2d42439"
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000" # placeholder: run packaging/refresh-checksums.sh
 
-    url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-arm64-v#{version}.zip"
+    url "https://github.com/papanya02/wisp/releases/download/v#{version}/WISP-macOS-arm64-v#{version}.zip"
 
-    # build-macos.sh packs with `ditto --keepParent` → zip root is I2PChat-macOS-*-bundle/
-    app "I2PChat-macOS-arm64-bundle/I2PChat.app"
+    # build-macos.sh packs with `ditto --keepParent` → zip root is WISP-macOS-*-bundle/
+    app "WISP-macOS-arm64-bundle/WISP.app"
   end
   on_intel do
-    sha256 "dbe395738a233672210cc0170132a52da9d2bd605019a3ff7c332fa9f48eaaf4"
+    sha256 "0000000000000000000000000000000000000000000000000000000000000000" # placeholder: run packaging/refresh-checksums.sh
 
-    url "https://github.com/MetanoicArmor/I2PChat-ng/releases/download/v#{version}/I2PChat-macOS-x64-v#{version}.zip"
+    url "https://github.com/papanya02/wisp/releases/download/v#{version}/WISP-macOS-x64-v#{version}.zip"
 
-    app "I2PChat-macOS-x64-bundle/I2PChat.app"
+    app "WISP-macOS-x64-bundle/WISP.app"
   end
 
-  name "I2PChat"
-  desc "Experimental peer-to-peer chat client for the I2P network"
-  homepage "https://github.com/MetanoicArmor/I2PChat-ng"
+  name "WISP"
+  desc "Standalone privacy-first messenger on the I2P network"
+  homepage "https://github.com/papanya02/wisp"
 
   depends_on macos: :big_sur
 
   caveats <<~EOS
-    Textual TUI only: install the separate cask `i2pchat-tui`, or use I2PChat.app/Contents/MacOS/I2PChat-tui inside this bundle.
+    Textual TUI only: install the separate cask `i2pchat-tui`, or use WISP.app/Contents/MacOS/WISP-tui inside this bundle.
   EOS
 end

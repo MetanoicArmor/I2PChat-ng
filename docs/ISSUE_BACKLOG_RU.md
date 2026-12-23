@@ -1,6 +1,6 @@
-# I2PChat: backlog задач
+# WISP: backlog задач
 
-**Версия roadmap:** `1.3.0` — см. [`ROADMAP_RU.md`](ROADMAP_RU.md) и [`VERSION`](../VERSION).
+**Версия roadmap:** `1.8.0` — см. [`ROADMAP_RU.md`](ROADMAP_RU.md) и [`VERSION`](../VERSION).
 
 Этот документ содержит backlog уровня issue, согласованный с
 [`ROADMAP.md`](ROADMAP.md) и русской версией roadmap:

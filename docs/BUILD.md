@@ -1,4 +1,4 @@
-# Building and releasing I2PChat
+# Building and releasing WISP
 
 Python **3.12+** is supported (**3.14+** recommended for release-style builds). Dependencies are managed with **[uv](https://docs.astral.sh/uv/)** (`pyproject.toml` + **`uv.lock`**). **I2P SAM** is implemented in **`i2pchat.sam`**; PyPI **`i2plib`** is not used.
 
@@ -6,20 +6,20 @@ Python **3.12+** is supported (**3.14+** recommended for release-style builds). 
 
 | Target | Command | Output (typical) |
 |--------|---------|------------------|
-| Linux (AppImage + zip) | `./build-linux.sh` | `I2PChat.AppImage`, **`I2PChat-linux-<arch>-v<version>.zip`** (GUI, AppImage inside), **`I2PChat-linux-<arch>-tui-v<version>.zip`** (только TUI) — **в корне репо**; в **`dist/`** — AppImage и onedir; `<arch>` — **`x86_64`** или **`aarch64`** |
+| Linux (AppImage + zip) | `./build-linux.sh` | `WISP.AppImage`, **`WISP-linux-<arch>-v<version>.zip`** (GUI, AppImage inside), **`WISP-linux-<arch>-tui-v<version>.zip`** (только TUI) — **в корне репо**; в **`dist/`** — AppImage и onedir; `<arch>` — **`x86_64`** или **`aarch64`** |
 | Linux aarch64 via Docker | `./packaging/docker/build-linux-aarch64.sh` | Same as above with **`aarch64`** in names; Ubuntu **24.04** arm64 image — see [`packaging/docker/README.md`](../packaging/docker/README.md); bundled `i2pd` is **optional** for portable builds |
-| macOS (.app + zip) | `./build-macos.sh` | `dist/I2PChat.app`, `I2PChat-macOS-<arch>-v<version>.zip`, **`I2PChat-macos-<arch>-tui-v<version>.zip`** |
-| Windows | `.\build-windows.ps1` | `dist\I2PChat\I2PChat.exe`, **`I2PChat-windows-x64-v<version>.zip`**, **`I2PChat-windows-tui-x64-v<version>.zip`**, plus **`I2PChat-windows-x64-winget-v<version>.zip`** / **`I2PChat-windows-tui-x64-winget-v<version>.zip`** (same trees **without** embedded i2pd — for winget / Microsoft validation) |
+| macOS (.app + zip) | `./build-macos.sh` | `dist/WISP.app`, `WISP-macOS-<arch>-v<version>.zip`, **`WISP-macos-<arch>-tui-v<version>.zip`** |
+| Windows | `.\build-windows.ps1` | `dist\WISP\WISP.exe`, **`WISP-windows-x64-v<version>.zip`**, **`WISP-windows-tui-x64-v<version>.zip`**, plus **`WISP-windows-x64-winget-v<version>.zip`** / **`WISP-windows-tui-x64-winget-v<version>.zip`** (same trees **without** embedded i2pd — for winget / Microsoft validation) |
 
 **Linux glibc baseline:** for release zips that run on common LTS distros, prefer building on **Ubuntu 22.04** (or use CI). The development branch is **`python`**.
 
 Tag **`vX.Y.Z`** (or **Release artifacts** → `workflow_dispatch` with `source_ref=python`) runs [`.github/workflows/release-artifacts.yml`](../.github/workflows/release-artifacts.yml): Linux on Ubuntu 22.04 (x86_64 + arm), macOS arm64 and Intel, Windows, and both Android APKs. Jobs upload into a **draft**. The release becomes public only after `scripts/verify_github_release_assets.sh` sees the desktop and Android set. Publishing the draft starts [**Release Linux packages**](../.github/workflows/release-linux-pkgs.yml), which attaches `.deb` (amd64 + arm64) and the x86_64 `.rpm`.
 
-The older manual workflow [**`build-linux-release-artifacts.yml`**](../.github/workflows/build-linux-release-artifacts.yml) (`workflow_dispatch` only) still rebuilds just the Linux zips. If the checked-out ref has **no `I2PChat-tui.spec`**, it shallow-fetches **`origin/python`** when **`VERSION` on `python` matches** the release. aarch64 checksums are uploaded as **`SHA256SUMS.linux-aarch64`** so they do not overwrite the amd64 **`SHA256SUMS`**. Local builds on bleeding-edge distros can embed a **newer minimum glibc** than users on Debian/Ubuntu LTS have. Bundled `i2pd` may be injected locally; it is not required in the git tree.
+The older manual workflow [**`build-linux-release-artifacts.yml`**](../.github/workflows/build-linux-release-artifacts.yml) (`workflow_dispatch` only) still rebuilds just the Linux zips. If the checked-out ref has **no `WISP-tui.spec`**, it shallow-fetches **`origin/python`** when **`VERSION` on `python` matches** the release. aarch64 checksums are uploaded as **`SHA256SUMS.linux-aarch64`** so they do not overwrite the amd64 **`SHA256SUMS`**. Local builds on bleeding-edge distros can embed a **newer minimum glibc** than users on Debian/Ubuntu LTS have. Bundled `i2pd` may be injected locally; it is not required in the git tree.
 
-**Optional Docker:** **`./packaging/docker/run-linux-build.sh`** — Ubuntu **24.04** on **amd64** (`Dockerfile.linux-noble-glibc239`, glibc **2.39**); newer baseline than 22.04. **`./packaging/docker/build-linux-aarch64.sh`** — Ubuntu **24.04** on **linux/arm64** for **`I2PChat-linux-aarch64-*`** zips in the **repo root**; by default the **GUI zip** is **portable** (binaries + `_internal` at archive root). Set **`I2PCHAT_LINUX_GUI_ZIP_MODE=appimage`** for the single-AppImage zip used on GitHub Releases. Details: [`packaging/docker/README.md`](../packaging/docker/README.md).
+**Optional Docker:** **`./packaging/docker/run-linux-build.sh`** — Ubuntu **24.04** on **amd64** (`Dockerfile.linux-noble-glibc239`, glibc **2.39**); newer baseline than 22.04. **`./packaging/docker/build-linux-aarch64.sh`** — Ubuntu **24.04** on **linux/arm64** for **`WISP-linux-aarch64-*`** zips in the **repo root**; by default the **GUI zip** is **portable** (binaries + `_internal` at archive root). Set **`I2PCHAT_LINUX_GUI_ZIP_MODE=appimage`** for the single-AppImage zip used on GitHub Releases. Details: [`packaging/docker/README.md`](../packaging/docker/README.md).
 
-**Linux script** uses **uv** (`.venv`, `uv sync --frozen --group build`) and PyInstaller **`I2PChat.spec`** (GUI + TUI exe sharing one Qt onedir), `appimagetool`; the AppImage includes `usr/bin/I2PChat` and **`usr/bin/I2PChat-tui`**, plus a TUI `.desktop` with `Terminal=true`. After that it runs **`I2PChat-tui.spec`** → `dist/I2PChat-tui/` (no Qt) and packs **`I2PChat-linux-*-tui-*.zip`** from that tree.
+**Linux script** uses **uv** (`.venv`, `uv sync --frozen --group build`) and PyInstaller **`WISP.spec`** (GUI + TUI exe sharing one Qt onedir), `appimagetool`; the AppImage includes `usr/bin/WISP` and **`usr/bin/WISP-tui`**, plus a TUI `.desktop` with `Terminal=true`. After that it runs **`WISP-tui.spec`** → `dist/WISP-tui/` (no Qt) and packs **`WISP-linux-*-tui-*.zip`** from that tree.
 
 **Bundled router version:** portable payloads track i2pd **2.61.0** via [i2pchat-bundled-i2pd](https://github.com/MetanoicArmor/i2pchat-bundled-i2pd) (Linux from Ubuntu noble → Boost **1.83** SONAME).
 
@@ -38,9 +38,9 @@ For predictable builds, prefer setting **`I2PCHAT_BUNDLED_I2PD_SOURCE_DIR`** exp
 
 **Raw binary URLs:** `I2PCHAT_I2PD_*_URL` variables in `fetch_bundled_i2pd.sh` must point to a **single** `i2pd` / `i2pd.exe` file. Upstream [PurpleI2P/i2pd releases](https://github.com/PurpleI2P/i2pd/releases) ship `.deb`/`.rpm`/archives — extract the `i2pd` executable into a directory and run `fetch_bundled_i2pd.sh --from` that directory (or clone **[i2pchat-bundled-i2pd](https://github.com/MetanoicArmor/i2pchat-bundled-i2pd)** / rely on `ensure_bundled_i2pd.sh`).
 
-**macOS** builds `dist/I2PChat.app` from **`I2PChat.spec`** (GUI + in-bundle TUI entrypoint sharing Qt), then **`I2PChat-tui.spec`** for the standalone **`I2PChat-macos-*-tui-*.zip`**.
+**macOS** builds `dist/WISP.app` from **`WISP.spec`** (GUI + in-bundle TUI entrypoint sharing Qt), then **`WISP-tui.spec`** for the standalone **`WISP-macos-*-tui-*.zip`**.
 
-**Windows** runs both specs twice: first **with** bundled i2pd (default zips), then with **`I2PCHAT_OMIT_BUNDLED_I2PD=1`** for the **`*-winget-*`** zips (PyInstaller omits i2pd binaries — AV “riskware” scans on `winget-pkgs`). The **`-tui`** zip is built from **`dist\I2PChat-tui\`**. Safer one-off PowerShell:
+**Windows** runs both specs twice: first **with** bundled i2pd (default zips), then with **`I2PCHAT_OMIT_BUNDLED_I2PD=1`** for the **`*-winget-*`** zips (PyInstaller omits i2pd binaries — AV “riskware” scans on `winget-pkgs`). The **`-tui`** zip is built from **`dist\WISP-tui\`**. Safer one-off PowerShell:
 
 ```powershell
 powershell -NoProfile -Command "Set-ExecutionPolicy -Scope Process RemoteSigned; .\build-windows.ps1"
@@ -66,7 +66,7 @@ Environment:
 
 **Combined release checksums** (after all platform assets are on the GitHub Release): [`../scripts/sign_release_checksums.sh`](../scripts/sign_release_checksums.sh) merges `SHA256SUMS.<platform>`, signs with `RELEASE_GPG_*` / `APT_REPO_GPG_*` / the local release key, and uploads `SHA256SUMS` + `SHA256SUMS.asc`. CI `sign-checksums` runs this with `I2PCHAT_REQUIRE_GPG=1`.
 
-**Linux-only checksum refresh** (after replacing `I2PChat-linux-*-v*.zip` on a release): [`../packaging/refresh-linux-sha256sums.sh`](../packaging/refresh-linux-sha256sums.sh) writes `dist/SHA256SUMS` in the same format as `build-linux.sh`, then upload with `gh release upload`.
+**Linux-only checksum refresh** (after replacing `WISP-linux-*-v*.zip` on a release): [`../packaging/refresh-linux-sha256sums.sh`](../packaging/refresh-linux-sha256sums.sh) writes `dist/SHA256SUMS` in the same format as `build-linux.sh`, then upload with `gh release upload`.
 
 Verification:
 
@@ -109,16 +109,16 @@ Stronger padding reduces length correlation but increases bandwidth.
 ## NixOS
 
 ```bash
-nix run github:MetanoicArmor/I2PChat
-nix profile install github:MetanoicArmor/I2PChat   # installs i2pchat + i2pchat-tui wrappers and desktop files
-nix develop github:MetanoicArmor/I2PChat   # dev shell
+nix run github:papanya02/wisp
+nix profile install github:papanya02/wisp   # installs i2pchat + i2pchat-tui wrappers and desktop files
+nix develop github:papanya02/wisp   # dev shell
 ```
 
 The flake packages the source tree directly and wraps the GUI with Qt plugins that commonly matter on NixOS desktops: Wayland/platform plugins, Qt Multimedia, SVG/image format support, plus `notify-send` / Linux sound helpers on `PATH`.
 
 The dev shell now includes `uv` and the same Qt runtime pieces as the package, so `python -m i2pchat.gui` and `python -m i2pchat.tui` behave closer to `nix run`.
 
-`keyring` is included in the Nix Python environment, but native Secret Service storage still depends on a running provider (for example `gnome-keyring` or KeepassXC Secret Service). If none is available, I2PChat falls back to file-backed storage automatically.
+`keyring` is included in the Nix Python environment, but native Secret Service storage still depends on a running provider (for example `gnome-keyring` or KeepassXC Secret Service). If none is available, WISP falls back to file-backed storage automatically.
 
 ## BlindBox (daemon / ops)
 

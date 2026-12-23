@@ -1,11 +1,11 @@
 # Flatpak (Flathub templates)
 
-Шаблоны для **двух** приложений с разными app-id (GUI и TUI). Официальные бинарники берутся с **GitHub Releases**; перед отправкой в [Flathub](https://github.com/flathub/flathub) обновите **`sha256`** в модулях `archive` (см. [`../refresh-checksums.sh`](../refresh-checksums.sh) для Linux zip / TUI zip).
+Шаблоны для **двух** приложений с разными app-id (GUI и TUI); app-id `net.i2pchat.*` сохранены для совместимости с уже готовящимися манифестами. Версия/URL в шаблонах — заготовка под первый релиз WISP, SHA256 — placeholder до публикации. Официальные бинарники берутся с **GitHub Releases**; перед отправкой в [Flathub](https://github.com/flathub/flathub) обновите **`sha256`** в модулях `archive` (см. [`../refresh-checksums.sh`](../refresh-checksums.sh) для Linux zip / TUI zip).
 
 | Файл | Назначение |
 |------|------------|
-| [`net.i2pchat.I2PChat.yml`](net.i2pchat.I2PChat.yml) | PyQt GUI — архив с **AppImage** внутри (`I2PChat-linux-x86_64-v*.zip`). |
-| [`net.i2pchat.I2PChat.TUI.yml`](net.i2pchat.I2PChat.TUI.yml) | Textual TUI — архив **`I2PChat-linux-x86_64-tui-v*.zip`**. |
+| [`net.i2pchat.I2PChat.yml`](net.i2pchat.I2PChat.yml) | PyQt GUI — архив с **AppImage** внутри (`WISP-linux-x86_64-v*.zip`). |
+| [`net.i2pchat.I2PChat.TUI.yml`](net.i2pchat.I2PChat.TUI.yml) | Textual TUI — архив **`WISP-linux-x86_64-tui-v*.zip`**. |
 
 ## Локальная проверка
 

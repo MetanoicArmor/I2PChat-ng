@@ -11,7 +11,7 @@ _local_modules = [
     if not f.endswith('__init__.py')
 ]
 
-_icon_file = 'i2pchat.ico' if sys.platform == 'win32' else 'icon.png'
+_icon_file = 'wisp.ico' if sys.platform == 'win32' else 'icon.png'
 
 _i2pd_binaries = []
 _codec_binaries = []
@@ -69,6 +69,13 @@ if os.environ.get("I2PCHAT_OMIT_BUNDLED_I2PD", "").strip().lower() in ("1", "tru
 
 _analysis_datas = [
     ('VERSION', '.'),
+    ('LICENSE', '.'),
+    ('THIRD_PARTY_NOTICES.md', '.'),
+    ('AUTHORS', '.'),
+    ('CHANGELOG.md', '.'),
+    ('icon.png', '.'),
+    ('vendor/i2pd/i2pd.sha256', 'vendor/i2pd'),
+    ('vendor/i2pd/LICENSE', 'vendor/i2pd'),
     ('assets/sounds/notify.wav', 'assets/sounds'),
     ('i2pchat/gui/twemoji', 'i2pchat/gui/twemoji'),
     ('i2pchat/gui/icons', 'i2pchat/gui/icons'),
@@ -106,7 +113,7 @@ def _analysis(entry_script):
     )
 
 
-# GUI (windowed) + TUI (console) в одном onedir; имя TUI: I2PChat-tui (.exe на Windows).
+# GUI (windowed) + TUI (console) в одном onedir; имя TUI: WISP-tui (.exe на Windows).
 a = _analysis('i2pchat/run_gui.py')
 a_tui = _analysis('i2pchat/run_tui.py')
 pyz = PYZ(a.pure)
@@ -130,7 +137,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='I2PChat',
+    name='WISP',
     console=False,
     **_exe_common,
 )
@@ -139,7 +146,7 @@ exe_tui = EXE(
     a_tui.scripts,
     [],
     exclude_binaries=True,
-    name='I2PChat-tui',
+    name='WISP-tui',
     console=True,
     **_exe_common,
 )
@@ -151,5 +158,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='I2PChat',
+    name='WISP',
 )

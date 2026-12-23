@@ -1,12 +1,12 @@
-## I2PChat GUI Buttons Guide
+## WISP GUI Buttons Guide
 
-This guide matches **I2PChat 1.3.0** (see [`VERSION`](../VERSION) at the repository root). Release notes: [**releases/RELEASE_1.3.0.md**](releases/RELEASE_1.3.0.md). For **`SessionManager`** (transport layer since v1.2.6), see [**ARCHITECTURE.md**](ARCHITECTURE.md) and [**releases/RELEASE_1.2.6.md**](releases/RELEASE_1.2.6.md).
+This guide matches **WISP 1.3.0** (see [`VERSION`](../VERSION) at the repository root). Release notes: [**releases/RELEASE_1.3.0.md**](releases/RELEASE_1.3.0.md). For **`SessionManager`** (transport layer since v1.2.6), see [**ARCHITECTURE.md**](ARCHITECTURE.md) and [**releases/RELEASE_1.2.6.md**](releases/RELEASE_1.2.6.md).
 
 ### Profile selection dialog
 
 When you start the GUI **without** passing a profile name, the profile chooser appears:
 
-- window title: **I2PChat**;
+- window title: **WISP**;
 - subtitle: **Choose profile**;
 - hint: `Use random_address for a one-time session, or enter a name to save your identity.`
 - **Profile:** field with a combo box (list + editable), current value `random_address` (built-in transient profile);
@@ -27,17 +27,17 @@ How to use it:
   - allowed characters are `a-z`, `A-Z`, `0-9`, `.`, `_`, `-` (length 1..64);
   - the profile `.dat` is created immediately: keys are stored in `profiles/<name>/<name>.dat` (or the keyring), and **Lock to peer** appends the peer address and makes the profile one‑to‑one.
 
-**Application data directory** is OS-dependent: on **macOS** — `~/Library/Application Support/I2PChat`, on **Windows** — `%APPDATA%\I2PChat`, on **Linux** and others — `~/.i2pchat`. On Unix, the directory is restricted to the owner (0700).
+**Application data directory** is OS-dependent: on **macOS** — `~/Library/Application Support/WISP`, on **Windows** — `%APPDATA%\WISP`, on **Linux** and others — `~/.wisp`. On Unix, the directory is restricted to the owner (0700).
 
 #### Where profile files (.dat and sidecars) live
 
 Each saved profile (e.g. `alice`) has its **own subfolder** `profiles/<name>/` under the application data directory. That folder holds `alice.dat`, contacts, chat history, Blind Box state files, and similar data. The data root may also contain shared items such as `downloads/`, `images/`, and `ui_prefs.json`.
 
-| OS      | I2PChat data root | Example profile folder for `alice` |
+| OS      | WISP data root | Example profile folder for `alice` |
 |---------|-------------------|--------------------------------------|
-| Windows | `%APPDATA%\I2PChat` — usually **`C:\Users\<your_username>\AppData\Roaming\I2PChat`** | `...\I2PChat\profiles\alice\` |
-| macOS   | `~/Library/Application Support/I2PChat` | `.../I2PChat/profiles/alice/` |
-| Linux   | `~/.i2pchat` | `~/.i2pchat/profiles/alice/` |
+| Windows | `%APPDATA%\WISP` — usually **`C:\Users\<your_username>\AppData\Roaming\WISP`** | `...\WISP\profiles\alice\` |
+| macOS   | `~/Library/Application Support/WISP` | `.../WISP/profiles/alice/` |
+| Linux   | `~/.wisp` | `~/.wisp/profiles/alice/` |
 
 Older installs that kept `alice.dat` (and related files) directly in the data root are **migrated automatically** into `profiles/alice/` the first time that profile is used.
 
@@ -56,9 +56,9 @@ After choosing or typing a name, press **OK** to continue or **Cancel** to close
 
 After you choose a profile, the main chat window opens:
 
-<img src="../screenshots/1.png" alt="I2PChat main window: contacts, chat, voice notes, microphone" width="900" />
+<img src="../screenshots/1.png" alt="WISP main window: contacts, chat, voice notes, microphone" width="900" />
 
-- **Window title** — `I2PChat @ <profile_name>` (e.g. `I2PChat @ alice`).
+- **Window title** — `WISP @ <profile_name>` (e.g. `WISP @ alice`).
 - **Status row** — at the top, above the chat: full line includes `Net`, profile (`Prof`), `Link`, `Peer`, `Stored`, `Secure`, current send route (`Send:*`), **BlindBox** state (human‑readable), and `ACKdrop`.  
   If you **narrow the window**, a shorter line is shown (including `Tx:<state>` and `BB:<state>`). **Hover** the status text for full diagnostics, current send route details, and BlindBox explanation.
   On important network/security changes and errors, the status row is temporarily expanded for readability, then returns to normal compact behavior.
@@ -95,7 +95,7 @@ The link state of each contact is shown next to the contact instead of chat mess
 
 **TUI input:** **Enter** sends; a new line is **Shift+Enter**, **Alt+Enter**, or **Ctrl+J**. **Ctrl+Enter** also inserts a new line, but only in terminals that report it separately from Enter (kitty keyboard protocol); most terminals send it as a plain Enter. **Ctrl+S** still sends. The compose box grows with text up to about six lines. The transcript follows new lines while you stay at the bottom; scroll up to pause follow mode, then **Ctrl+End** (footer: **Bottom**) jumps to the latest line and resumes it.
 
-<img src="../screenshots/4.png" alt="I2PChat TUI: chat transcript, compose field, and function-key footer" width="900" />
+<img src="../screenshots/4.png" alt="WISP TUI: chat transcript, compose field, and function-key footer" width="900" />
 
 #### 3.3. Voice notes and calls
 
@@ -284,7 +284,8 @@ The **`Send picture`** item works the same way but is intended for images (PNG, 
 
 #### 4.7. `Lock to peer` button
 
-The **`Lock to peer`** button is **optional** – you can safely use I2PChat without it.  
+The **`Lock to peer`** button is **optional** – you can safely use WISP without it.
+
 By default, if you never lock, the profile works like an **email address**:
 
 - **anyone** who knows your destination can write to this profile;
@@ -332,7 +333,7 @@ The **`Load .dat`** button lets you switch to another profile by picking an exis
 After pressing it:
 
 1. The `Select profile (.dat)` dialog opens:
-   - by default it points to the **application data directory** (on Windows: `%APPDATA%\I2PChat`, on Linux: `~/.i2pchat`, on macOS: `~/Library/Application Support/I2PChat` — the folder that contains `profiles/`);
+   - by default it points to the **application data directory** (on Windows: `%APPDATA%\WISP`, on Linux: `~/.wisp`, on macOS: `~/Library/Application Support/WISP` — the folder that contains `profiles/`);
    - it filters files using the `*.dat` mask.
 2. If no file is chosen, the operation is cancelled.
 3. If a file is chosen:
@@ -340,7 +341,7 @@ After pressing it:
    - the `.dat` file is copied to `profiles/<base>/<base>.dat`, creating `profiles/<base>/` if needed (unless that path already exists);
    - the profile is switched asynchronously:
      - the current core is cleanly shut down (`shutdown`);
-     - the window title is updated to `I2PChat @ <profile_name>`;
+     - the window title is updated to `WISP @ <profile_name>`;
      - a new core is created for this profile;
      - a new I2P session is initialised.
 
@@ -355,7 +356,7 @@ Using this button you can:
 
 - You must use a **persistent profile** and **lock to peer**. For cross-host offline delivery, configure shared **Blind Box** servers via `I2PCHAT_BLINDBOX_REPLICAS`. For deployment-wide defaults, use `I2PCHAT_BLINDBOX_DEFAULT_REPLICAS`. For centrally managed production defaults, use `I2PCHAT_BLINDBOX_DEFAULT_REPLICAS_FILE`. **Release binaries** also ship a **built-in pair** in `DEFAULT_RELEASE_BLINDBOX_ENDPOINTS` inside `i2pchat/core/i2p_chat_core.py` (`tcglilyjadosrez5gu3kqvrdpu6ri622jwrzamtpburtnpge7wgq.b32.i2p:19444`, `dzyhukukogujr6r2vwfy667cwm7vg3oomhx2sryxhb6mn4i4wbjq.b32.i2p:19444`; override with env vars, disable with `I2PCHAT_BLINDBOX_NO_BUILTIN_DEFAULTS=1`). See [**RELEASE_0.6.0.md**](releases/RELEASE_0.6.0.md) — no duplicate crypto detail here.
   Optional local/dev-only fallback: set `I2PCHAT_BLINDBOX_LOCAL_FALLBACK=1` to start a local Blind Box server (`127.0.0.1:19444`).
-  **Local token:** set **`I2PCHAT_BLINDBOX_LOCAL_TOKEN`** in the environment of the **I2PChat** process (use the **same** secret for a separate replica daemon on the same `host:port`, if you run one). In **`local-auto`** mode, if the variable is unset, the core generates a one-shot token per run (handy for quick dev, not for pairing with an external replica process). Keep this token for raw TCP / loopback replicas.
+  **Local token:** set **`I2PCHAT_BLINDBOX_LOCAL_TOKEN`** in the environment of the **WISP** process (use the **same** secret for a separate replica daemon on the same `host:port`, if you run one). In **`local-auto`** mode, if the variable is unset, the core generates a one-shot token per run (handy for quick dev, not for pairing with an external replica process). Keep this token for raw TCP / loopback replicas.
   **Per-replica secrets (named profiles):** in **BlindBox diagnostics**, you can map optional tokens to specific replica endpoints (one line per entry: `endpoint<TAB>token`). They are stored in `<profile>.blindbox_replicas.json` as **`replica_auth`** (file format **version 2**; older **version 1** files load as replicas-only). The client sends the token on `PUT`/`GET` for that endpoint only. On a custom Python replica, set **`BLINDBOX_AUTH_TOKEN`** to the same value (see `i2pchat/blindbox/blindbox_server_example.py`). A line-protocol token does **not** replace trust in the I2P destination — it only gates the raw TCP command line. Public replicas exposed only through an I2P tunnel may leave the token empty, but should still keep TTL / quota limits enabled.
   For the package-style deployment path use **`python -m i2pchat.blindbox.daemon`**; the repo bundles matching `systemd`, env, install/bundle helper scripts, a one-shot `install.sh`, and fail2ban examples under `i2pchat/blindbox/daemon/`.
   You can force-disable BlindBox with `I2PCHAT_BLINDBOX_ENABLED=0`.
@@ -426,7 +427,7 @@ Size limit:
 
 #### 4.12. Check for updates and verifying downloads
 
-The **`⋯` → Check for updates…** action (**Ctrl/Cmd+U**) reads the GitHub releases list for [MetanoicArmor/I2PChat-ng](https://github.com/MetanoicArmor/I2PChat-ng/releases), discovers ZIP filenames by pattern, and **compares version numbers** with the local build (the root **`VERSION`** file when running from source). The button opens that releases page; the app **does not download** the archive or **verify** hashes or signatures. A custom `*.i2p` page set with `I2PCHAT_RELEASES_PAGE_URL` still goes through the **active router HTTP proxy** (or `I2PCHAT_UPDATE_HTTP_PROXY`).
+The **`⋯` → Check for updates…** action (**Ctrl/Cmd+U**) reads the GitHub releases list for [papanya02/wisp](https://github.com/papanya02/wisp/releases), discovers ZIP filenames by pattern, and **compares version numbers** with the local build (the root **`VERSION`** file when running from source). The button opens that releases page; the app **does not download** the archive or **verify** hashes or signatures. A custom `*.i2p` page set with `I2PCHAT_RELEASES_PAGE_URL` still goes through the **active router HTTP proxy** (or `I2PCHAT_UPDATE_HTTP_PROXY`).
 
 **Trust chain when you install manually:**
 
@@ -468,7 +469,7 @@ sound notifications (`QSoundEffect`) for incoming messages.
 
 #### 6.0. Install: Debian / Ubuntu
 
-**Without a published apt mirror yet:** install **`.deb`** files from [Releases](https://github.com/MetanoicArmor/I2PChat/releases) (GUI: `i2pchat_<version>_{amd64,arm64}.deb`; TUI: `i2pchat-tui_…`):
+**Without a published apt mirror yet:** install **`.deb`** files from [Releases](https://github.com/papanya02/wisp/releases) (GUI: `i2pchat_<version>_{amd64,arm64}.deb`; TUI: `i2pchat-tui_…`):
 
 ```bash
 sudo apt install ./i2pchat_*_amd64.deb
@@ -481,14 +482,13 @@ Packages expect a **system `i2pd`** with SAM (no embedded router in **`.deb`**).
 
 #### 6.1. First start and sending a message
 
-1. Choose an I2P router backend:
-   - either make sure your system I2P router with SAM (`127.0.0.1:7656`) is running;
-   - or switch I2PChat to the bundled router in **More actions → I2P router…**.
-2. Start I2PChat depending on your platform:
+1. WISP starts its **bundled i2pd** automatically and configures SAM on `127.0.0.1:7656`; no separate router setup is required. The first tunnel build can take 1–2 minutes.
+   - To use an already-running external router instead, open **More actions → I2P router…**, select **External SAM router**, and set its host/port. WISP does not silently switch backends.
+2. Start WISP depending on your platform:
 
-   - **Windows**: unpack the release archive and run `I2PChat.exe`.
-   - **Linux**: make the AppImage executable (`chmod +x I2PChat-x86_64.AppImage`) and run `./I2PChat-x86_64.AppImage`.
-   - **macOS**: move `I2PChat.app` to `/Applications` (or any convenient folder) and open it as a normal app.
+   - **Windows**: unpack the release archive and run `WISP.exe`.
+   - **Linux**: make the AppImage executable (`chmod +x WISP-x86_64.AppImage`) and run `./WISP-x86_64.AppImage`.
+   - **macOS**: move `WISP.app` to `/Applications` (or any convenient folder) and open it as a normal app.
 
 3. In the `Choose profile` dialog:
    - keep `random_address` or type your own profile name (for example, `alice`).
@@ -521,11 +521,11 @@ On the receiving side:
 
 #### 6.3. Switching to a persistent profile and locking to a peer
 
-1. Start I2PChat with a profile name (optionally via command‑line argument):
+1. Start WISP with a profile name (optionally via command‑line argument):
 
-   - **Windows**: `I2PChat.exe myprofile`.
-   - **Linux**: `./I2PChat-x86_64.AppImage myprofile`.
-   - **macOS**: `open -a I2PChat --args myprofile`.
+   - **Windows**: `WISP.exe myprofile`.
+   - **Linux**: `./WISP-x86_64.AppImage myprofile`.
+   - **macOS**: `open -a WISP --args myprofile`.
 
 2. Connect to the desired peer using the address field and `Connect`.
 3. Make sure the connection is active and messages are exchanged.
@@ -609,7 +609,7 @@ Then launch the app again. (The project **README** also lists this next to other
 
 #### 7.6. Running from source: **uv** and the **i2pchat.sam** layer (developers)
 
-If you run I2PChat from a **git checkout** (not a prebuilt zip):
+If you run WISP from a **git checkout** (not a prebuilt zip):
 
 - Install **[uv](https://docs.astral.sh/uv/)** and sync dependencies from **`pyproject.toml`** / **`uv.lock`** — see the repository **README** (`uv sync`, then `uv run python -m …`).
 - **I2P SAM** (control connection to the router, sessions, streams, naming lookups) is implemented **inside this repo** as the **`i2pchat.sam`** package. The project does **not** use the PyPI **`i2plib`** package, and the old vendored copy was removed.
@@ -645,11 +645,11 @@ Trade-off: more padding lowers metadata correlation but increases bandwidth use.
 
 #### 8.1 Core layout (maintainers)
 
-For a map of **`I2PChatCore`**, **`SessionManager`** (per-peer transport state, outbound send policy, streams, reconnect bookkeeping), and how this ties to the status row and **Send** routing, see [**ARCHITECTURE.md**](ARCHITECTURE.md). Current release: [**releases/RELEASE_1.3.0.md**](releases/RELEASE_1.3.0.md). SessionManager transport refactor (v1.2.6): [**releases/RELEASE_1.2.6.md**](releases/RELEASE_1.2.6.md).
+For a map of **`WISPCore`**, **`SessionManager`** (per-peer transport state, outbound send policy, streams, reconnect bookkeeping), and how this ties to the status row and **Send** routing, see [**ARCHITECTURE.md**](ARCHITECTURE.md). Current release: [**releases/RELEASE_1.3.0.md**](releases/RELEASE_1.3.0.md). SessionManager transport refactor (v1.2.6): [**releases/RELEASE_1.2.6.md**](releases/RELEASE_1.2.6.md).
 
 ### 9. Summary
 
-The I2PChat GUI provides:
+The WISP GUI provides:
 
 - a clear chat view with coloured bubbles;
 - `ligth`/`night` themes and a unified cross‑platform look;
@@ -661,7 +661,7 @@ The I2PChat GUI provides:
 
 For everyday use you typically only need to:
 
-1. Run the I2PChat application (exe / AppImage / `.app`) with the desired profile.
+1. Run the WISP application (exe / AppImage / `.app`) with the desired profile.
 2. Paste the peer address and press `Connect`.
 3. Chat using the input field and `Send` button.
 4. When needed, send files/images and use profile locking for a long‑term peer.

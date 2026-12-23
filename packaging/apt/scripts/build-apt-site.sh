@@ -98,13 +98,13 @@ fi
 
 CONF_TMP="$(mktemp)"
 {
-  echo 'APT::FTPArchive::Release::Origin "I2PChat";'
-  echo 'APT::FTPArchive::Release::Label "I2PChat";'
+  echo 'APT::FTPArchive::Release::Origin "WISP";'
+  echo 'APT::FTPArchive::Release::Label "WISP";'
   echo 'APT::FTPArchive::Release::Suite "stable";'
   echo 'APT::FTPArchive::Release::Codename "stable";'
   echo "APT::FTPArchive::Release::Architectures \"${ARCH_LIST}\";"
   echo 'APT::FTPArchive::Release::Components "main";'
-  echo 'APT::FTPArchive::Release::Description "Unofficial apt mirror for I2PChat (.deb from GitHub Releases)";'
+  echo 'APT::FTPArchive::Release::Description "Unofficial apt mirror for WISP (.deb from GitHub Releases)";'
 } > "$CONF_TMP"
 apt-ftparchive -c="$CONF_TMP" release "$SITE/dists/stable" > "$SITE/dists/stable/Release"
 rm -f "$CONF_TMP"

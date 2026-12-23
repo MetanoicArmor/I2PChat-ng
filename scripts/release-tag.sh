@@ -113,7 +113,7 @@ main() {
   ensure_head_signed
   ensure_tag_absent "$tag"
 
-  local message="I2PChat ${tag}"
+  local message="WISP ${tag}"
   create_signed_tag "$tag" "$message"
 
   printf 'Created signed tag %s on %s\n' "$tag" "$(git rev-parse --short HEAD)"

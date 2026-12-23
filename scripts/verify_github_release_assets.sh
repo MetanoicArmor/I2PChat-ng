@@ -3,7 +3,7 @@
 # Desktop zips are the Python/PyInstaller set; Android APKs come from cpp/core.
 set -euo pipefail
 
-REPO="${I2PCHAT_GH_REPO:-MetanoicArmor/I2PChat-ng}"
+REPO="${I2PCHAT_GH_REPO:-papanya02/wisp}"
 TAG=""
 SKIP_DEB=0
 SKIP_GPG=0
@@ -59,21 +59,21 @@ need() {
 }
 
 for arch in x64; do
-  need "I2PChat-windows-${arch}-v${VER}.zip"
-  need "I2PChat-windows-tui-${arch}-v${VER}.zip"
-  need "I2PChat-windows-${arch}-winget-v${VER}.zip"
-  need "I2PChat-windows-tui-${arch}-winget-v${VER}.zip"
+  need "WISP-windows-${arch}-v${VER}.zip"
+  need "WISP-windows-tui-${arch}-v${VER}.zip"
+  need "WISP-windows-${arch}-winget-v${VER}.zip"
+  need "WISP-windows-tui-${arch}-winget-v${VER}.zip"
 done
 for arch in arm64 x64; do
-  need "I2PChat-macOS-${arch}-v${VER}.zip"
-  need "I2PChat-macOS-${arch}-tui-v${VER}.zip"
+  need "WISP-macOS-${arch}-v${VER}.zip"
+  need "WISP-macOS-${arch}-tui-v${VER}.zip"
 done
 for arch in x86_64 aarch64; do
-  need "I2PChat-linux-${arch}-v${VER}.zip"
-  need "I2PChat-linux-${arch}-tui-v${VER}.zip"
+  need "WISP-linux-${arch}-v${VER}.zip"
+  need "WISP-linux-${arch}-tui-v${VER}.zip"
 done
-need "I2PChat-android-v${VER}.apk"
-need "I2PChat-android-v${VER}-arm32-release.apk"
+need "WISP-android-v${VER}.apk"
+need "WISP-android-v${VER}-arm32-release.apk"
 
 need "SHA256SUMS"
 if [[ "${SKIP_GPG}" -eq 0 ]]; then

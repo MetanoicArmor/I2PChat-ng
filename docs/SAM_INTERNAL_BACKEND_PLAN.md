@@ -17,7 +17,7 @@ steps as **historical** where they already landed in tree.
 ## Goal
 
 Replace the runtime dependency on vendored `i2plib` with a small internal SAM
-transport layer implemented inside `I2PChat`.
+transport layer implemented inside WISP (`i2pchat`, formerly I2PChat).
 
 This plan is intentionally Debian/Ubuntu-friendly:
 

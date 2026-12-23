@@ -44,7 +44,7 @@ TT_BLINDBOX_DIAGNOSTICS = (
 )
 
 TT_BLINDBOX_REPLICA_EDITOR = (
-    "What: TCP addresses of Blind Box replica servers — shared storage where I2PChat places "
+    "What: TCP addresses of Blind Box replica servers - shared storage where WISP places "
     "encrypted blobs for delayed delivery when there is no live chat session.\n"
     "Why: you and your locked peer should normally use the same pool so offline-queued "
     "messages can be fetched later.\n"
@@ -104,7 +104,7 @@ TT_CHECK_UPDATES = (
 TT_OPEN_APP_DIR = "Open the app data directory in your system file manager."
 
 TT_I2P_ROUTER = (
-    "Choose whether I2PChat uses a system i2pd SAM endpoint or the bundled i2pd sidecar. "
+    "Choose whether WISP runs its built-in i2pd or uses an external SAM router. "
     "You can also open the router data directory or log and restart the bundled router here."
 )
 

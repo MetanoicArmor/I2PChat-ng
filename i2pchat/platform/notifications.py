@@ -17,7 +17,7 @@ except Exception:  # pragma: no cover - optional dependency
     pync = None  # type: ignore[assignment]
 
 
-MACOS_BUNDLE_ID = "net.i2pchat.I2PChat"
+MACOS_BUNDLE_ID = "org.wisp.messenger"
 
 
 def _truncate(text: str, limit: int = 120) -> str:
@@ -62,7 +62,7 @@ def show_notification(title: str, message: str) -> None:
                     _plyer_notification.notify(
                         title=title,
                         message=message,
-                        app_name="I2PChat",
+                        app_name="WISP",
                     )
                     return
                 except Exception:
@@ -87,7 +87,7 @@ def show_notification(title: str, message: str) -> None:
                     _plyer_notification.notify(
                         title=title,
                         message=message,
-                        app_name="I2PChat",
+                        app_name="WISP",
                     )
                     return
                 except Exception:

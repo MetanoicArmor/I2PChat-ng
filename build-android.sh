@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     --arm32) ARM32=1 ;;
     -h|--help)
       cat <<'EOF'
-Build the I2PChat Android APK (Kotlin + JNI + bundled i2pd).
+Build the WISP Android APK (Kotlin + JNI + bundled i2pd).
 
 Usage:
   ./build-android.sh [--debug|--release] [--arm32] [--install]
@@ -224,7 +224,7 @@ if [ "${ARM32}" -eq 1 ]; then
   APK_LABEL="arm32-${BUILD_TYPE}"
 fi
 
-echo "==> Building I2PChat Android ${RELEASE_VERSION} (${APK_LABEL})"
+echo "==> Building WISP Android ${RELEASE_VERSION} (${APK_LABEL})"
 echo "    SDK ${SDK_DIR}"
 if [ -n "${NDK_DIR}" ]; then
   echo "    NDK ${NDK_DIR}"
@@ -264,7 +264,7 @@ if [ -z "${APK_SRC}" ] || [ ! -f "${APK_SRC}" ]; then
 fi
 
 mkdir -p "${REPO_ROOT}/dist"
-APK_DEST="${REPO_ROOT}/dist/I2PChat-android-v${RELEASE_VERSION}-${APK_LABEL}.apk"
+APK_DEST="${REPO_ROOT}/dist/WISP-android-v${RELEASE_VERSION}-${APK_LABEL}.apk"
 cp -f "${APK_SRC}" "${APK_DEST}"
 
 file_sha256() {

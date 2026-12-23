@@ -2,7 +2,7 @@
 
 ## x86_64 — Ubuntu 24.04 (glibc 2.39)
 
-Use **`./packaging/docker/run-linux-build.sh`** from the repo root (Docker or Podman). It builds **`Dockerfile.linux-noble-glibc239`** and runs **`./build-linux.sh`** → **`I2PChat-linux-x86_64-v*.zip`** and related outputs.
+Use **`./packaging/docker/run-linux-build.sh`** from the repo root (Docker or Podman). It builds **`Dockerfile.linux-noble-glibc239`** and runs **`./build-linux.sh`** → **`WISP-linux-x86_64-v*.zip`** and related outputs.
 
 ## x86_64 — Ubuntu 26.04
 
@@ -48,10 +48,10 @@ From the **repository root**:
 
 This builds the image `i2pchat-linux:noble-glibc239` and runs `./build-linux.sh` with the tree bind-mounted at `/src`.
 
-Outputs (`dist/`, `*.zip`, `I2PChat.AppDir`, etc.) appear in your working tree. If files are owned by `root`, fix with:
+Outputs (`dist/`, `*.zip`, `WISP.AppDir`, etc.) appear in your working tree. If files are owned by `root`, fix with:
 
 ```bash
-sudo chown -R "$(id -u):$(id -g)" dist build I2PChat.AppDir *.zip SHA256SUMS SHA256SUMS.asc 2>/dev/null || true
+sudo chown -R "$(id -u):$(id -g)" dist build WISP.AppDir *.zip SHA256SUMS SHA256SUMS.asc 2>/dev/null || true
 ```
 
 ### Manual commands (x86_64 image)
@@ -94,7 +94,7 @@ From the **repository root**:
 ./packaging/docker/build-linux-aarch64.sh
 ```
 
-The script builds the image and runs **`./build-linux.sh`** end-to-end. Репозиторий смонтирован в `/src`. В **корне репо** появляются **два zip**: **`I2PChat-linux-aarch64-v*.zip`** (GUI) и **`…-tui-…`**. По умолчанию GUI zip — **portable**: в **корне архива** лежат бинарники **`I2PChat`**, **`I2PChat-tui`**, каталоги **`_internal/`**, при наличии **`vendor/`** (как PyInstaller onedir). **AppImage** всё равно собирается в **`dist/`** и копируется в корень репо как **`I2PChat.AppImage`**. Чтобы GUI zip как в GitHub Releases (один `.AppImage` внутри): **`I2PCHAT_LINUX_GUI_ZIP_MODE=appimage ./packaging/docker/build-linux-aarch64.sh`**.
+The script builds the image and runs **`./build-linux.sh`** end-to-end. Репозиторий смонтирован в `/src`. В **корне репо** появляются **два zip**: **`WISP-linux-aarch64-v*.zip`** (GUI) и **`…-tui-…`**. По умолчанию GUI zip — **portable**: в **корне архива** лежат бинарники **`WISP`**, **`WISP-tui`**, каталоги **`_internal/`**, при наличии **`vendor/`** (как PyInstaller onedir). **AppImage** всё равно собирается в **`dist/`** и копируется в корень репо как **`WISP.AppImage`**. Чтобы GUI zip как в GitHub Releases (один `.AppImage` внутри): **`I2PCHAT_LINUX_GUI_ZIP_MODE=appimage ./packaging/docker/build-linux-aarch64.sh`**.
 
 ## Prerequisites
 
@@ -124,13 +124,13 @@ Inside the container, `build-linux.sh` respects **`I2PCHAT_SKIP_GPG_SIGN`**, **`
 
 ## Where outputs go (host)
 
-Скрипты монтируют **весь репозиторий** в контейнер как **`/src` с записью** (`-v "$ROOT:/src:rw"`). Сборки **сразу оказываются на вашей машине** в том же клоне: `dist/`, `I2PChat.AppImage`, `I2PChat-linux-<arch>-v*.zip`, `*-tui-*.zip`, `SHA256SUMS`. После успешной сборки скрипт печатает абсолютные пути.
+Скрипты монтируют **весь репозиторий** в контейнер как **`/src` с записью** (`-v "$ROOT:/src:rw"`). Сборки **сразу оказываются на вашей машине** в том же клоне: `dist/`, `WISP.AppImage`, `WISP-linux-<arch>-v*.zip`, `*-tui-*.zip`, `SHA256SUMS`. После успешной сборки скрипт печатает абсолютные пути.
 
 **Если запускали контейнер вручную без монтирования** и нужно вытащить файлы:
 
 ```bash
 CID=$(docker create i2pchat-linux-build:ubuntu-24.04-arm64)   # или ваш тег
-docker cp "${CID}:/src/I2PChat-linux-aarch64-v1.2.3.zip" .
+docker cp "${CID}:/src/WISP-linux-aarch64-v1.2.3.zip" .
 docker cp "${CID}:/src/dist" ./dist-from-docker
 docker rm "${CID}"
 ```

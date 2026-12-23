@@ -1,9 +1,10 @@
-# I2PChat protocol specification
+# WISP protocol specification
 
 ## Scope
 
 This document describes the network-facing protocol used by the current
-I2PChat architecture:
+WISP architecture (the shared `I2PChatCore` implementation, wire-compatible
+with I2PChat):
 
 - live chat over **I2P SAM**;
 - binary **vNext** framing;
@@ -23,7 +24,7 @@ It is intended as a developer-facing reference. Implementation details live in:
 
 ## Transport
 
-I2PChat uses a byte stream over the I2P SAM interface. In practice this means a
+WISP uses a byte stream over the I2P SAM interface. In practice this means a
 single TCP-like stream between peers, established through SAM.
 
 There are two layers on top of that stream:

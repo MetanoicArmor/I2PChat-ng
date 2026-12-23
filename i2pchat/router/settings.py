@@ -118,20 +118,23 @@ def require_system_sam_host(
 
 @dataclass
 class RouterSettings:
-    # Fresh install / no router_prefs.json: system SAM (portable & winget builds often ship without i2pd).
-    backend: str = "system"  # "system" | "bundled"
+    # WISP default: run the bundled i2pd router with a local SAM bridge on 127.0.0.1:7656.
+    # External/system SAM remains available as an explicit opt-in backend.
+    backend: str = "bundled"  # "system" | "bundled"
 
     system_sam_host: str = "127.0.0.1"
     system_sam_port: int = 7656
+    # How long WISP waits for an already-running external SAM bridge to answer HELLO.
+    system_sam_timeout: float = 45.0
 
     bundled_sam_host: str = "127.0.0.1"
-    bundled_sam_port: int = 17656
+    bundled_sam_port: int = 7656
 
     bundled_http_proxy_port: int = 14444
     bundled_socks_proxy_port: int = 14447
     bundled_control_http_port: int = 17070
 
-    bundled_auto_start: bool = False
+    bundled_auto_start: bool = True
 
     # Hops per inbound and outbound tunnel (I2CP inbound.length / outbound.length).
     tunnel_length: int = DEFAULT_TUNNEL_LENGTH
@@ -150,6 +153,10 @@ def coerce_tunnel_length(value: Any) -> int:
     )
 
 
+def coerce_system_sam_timeout(value: Any) -> float:
+    return _coerce_float_setting(value, 45.0, minimum=1.0, maximum=300.0)
+
+
 def bundled_i2pd_allowed() -> bool:
     raw = os.environ.get(_DISABLE_BUNDLED_ENV, "").strip().lower()
     if raw in {"1", "true", "yes", "on"}:
@@ -166,6 +173,9 @@ def normalize_router_settings(settings: RouterSettings) -> RouterSettings:
                 settings.system_sam_host,
                 allow_remote=settings.allow_remote_sam,
             ),
+            "system_sam_timeout": coerce_system_sam_timeout(
+                settings.system_sam_timeout
+            ),
             "tunnel_length": coerce_tunnel_length(settings.tunnel_length),
             "allow_remote_sam": bool(settings.allow_remote_sam),
         }
@@ -178,6 +188,7 @@ def normalize_router_settings(settings: RouterSettings) -> RouterSettings:
         backend="system",
         system_sam_host=settings.system_sam_host,
         system_sam_port=settings.system_sam_port,
+        system_sam_timeout=settings.system_sam_timeout,
         bundled_sam_host=settings.bundled_sam_host,
         bundled_sam_port=settings.bundled_sam_port,
         bundled_http_proxy_port=settings.bundled_http_proxy_port,
@@ -240,6 +251,24 @@ def _coerce_int_setting(
     return coerced
 
 
+def _coerce_float_setting(
+    value: Any,
+    default: float,
+    *,
+    minimum: float = 1.0,
+    maximum: float = 300.0,
+) -> float:
+    try:
+        if isinstance(value, str):
+            value = value.strip()
+        coerced = float(value)
+    except (TypeError, ValueError):
+        return default
+    if coerced < minimum or coerced > maximum:
+        return default
+    return coerced
+
+
 def _coerce_bool_setting(value: Any, default: bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -270,6 +299,9 @@ def _coerce_router_settings(raw: dict[str, Any]) -> RouterSettings:
         system_sam_port=_coerce_int_setting(
             raw.get("system_sam_port"),
             defaults["system_sam_port"],
+        ),
+        system_sam_timeout=coerce_system_sam_timeout(
+            raw.get("system_sam_timeout", defaults["system_sam_timeout"]),
         ),
         bundled_sam_host=require_loopback_host(
             raw.get("bundled_sam_host"),

@@ -5848,7 +5848,7 @@ class ProfileSelectDialog(QtWidgets.QDialog):
     ) -> None:
         super().__init__(parent)
         self._theme_id = _resolve_theme(theme_id)
-        self.setWindowTitle("I2PChat")
+        self.setWindowTitle("WISP")
         self.setMinimumSize(420, 300)
         self.setMaximumWidth(480)
         
@@ -5856,7 +5856,7 @@ class ProfileSelectDialog(QtWidgets.QDialog):
         layout.setSpacing(16)
         layout.setContentsMargins(28, 28, 28, 28)
         
-        title = QtWidgets.QLabel("I2PChat")
+        title = QtWidgets.QLabel("WISP")
         title_font = title.font()
         title_font.setPointSize(18)
         title_font.setWeight(QtGui.QFont.Weight.DemiBold)
@@ -6628,7 +6628,7 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
     ) -> None:
         super().__init__(parent)
         _apply_dialog_theme_sheet(self, theme_id)
-        self.setWindowTitle("I2P router")
+        self.setWindowTitle("WISP router")
         self.setModal(True)
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(20, 16, 20, 16)
@@ -6652,6 +6652,14 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
         self._system_port = QtWidgets.QSpinBox(self)
         self._system_port.setRange(1, 65535)
         self._system_port.setValue(int(settings.system_sam_port))
+        self._system_timeout = QtWidgets.QDoubleSpinBox(self)
+        self._system_timeout.setRange(1.0, 300.0)
+        self._system_timeout.setDecimals(1)
+        self._system_timeout.setSuffix(" s")
+        self._system_timeout.setValue(float(settings.system_sam_timeout))
+        self._system_timeout.setToolTip(
+            "How long WISP waits for an external SAM router to answer HELLO."
+        )
 
         self._bundled_sam_port = QtWidgets.QSpinBox(self)
         self._bundled_sam_port.setRange(1, 65535)
@@ -6675,25 +6683,28 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
         self._tunnel_length.setSuffix(" hops")
         self._tunnel_length.setToolTip(
             "Hops per inbound and outbound tunnel. More hops are more anonymous "
-            "but slower. Default: 3."
+            "but slower. Default: 4."
         )
 
         self._system_host.setMinimumWidth(260)
 
         form.addRow(_router_form_section_label("Tunnels"))
         form.addRow("Tunnel length", _wrap_history_numeric_row(self._tunnel_length))
-        form.addRow(_router_form_section_label("Built-in router (Bundled i2pd)"))
+        form.addRow(_router_form_section_label("Built-in router (managed i2pd)"))
         form.addRow("SAM port", _wrap_history_numeric_row(self._bundled_sam_port))
         form.addRow("HTTP proxy", _wrap_history_numeric_row(self._bundled_http_proxy_port))
         form.addRow("SOCKS proxy", _wrap_history_numeric_row(self._bundled_socks_proxy_port))
         form.addRow("Control HTTP", _wrap_history_numeric_row(self._bundled_control_http_port))
         form.addRow(
             _router_form_section_label(
-                "External router (System i2pd)", secondary=True
+                "External router (existing SAM)", secondary=True
             )
         )
         form.addRow("SAM host", self._system_host)
         form.addRow("SAM port", _wrap_history_numeric_row(self._system_port))
+        form.addRow(
+            "Readiness timeout", _wrap_history_numeric_row(self._system_timeout)
+        )
         self._allow_remote = QtWidgets.QCheckBox(
             "Router on another machine (local network or Yggdrasil). "
             "The SAM connection is not encrypted.",
@@ -6726,7 +6737,7 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
         bp_lay.addWidget(pick_title)
 
         self._opt_bundled = QtWidgets.QPushButton(
-            "Bundled i2pd\nIncluded with I2PChat", backend_panel
+            "Built-in i2pd\nIncluded with WISP", backend_panel
         )
         self._opt_bundled.setObjectName("RouterBackendOption")
         self._opt_bundled.setCheckable(True)
@@ -6735,7 +6746,7 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
         self._opt_bundled.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
 
         self._opt_system = QtWidgets.QPushButton(
-            "System i2pd\nExisting install", backend_panel
+            "External SAM\nExisting router", backend_panel
         )
         self._opt_system.setObjectName("RouterBackendOption")
         self._opt_system.setCheckable(True)
@@ -6828,6 +6839,7 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
         use_system = self._opt_system.isChecked()
         self._system_host.setEnabled(use_system)
         self._system_port.setEnabled(use_system)
+        self._system_timeout.setEnabled(use_system)
         self._allow_remote.setEnabled(use_system)
         bundled_enabled = (not use_system) and bundled_i2pd_allowed()
         self._bundled_sam_port.setEnabled(bundled_enabled)
@@ -6863,6 +6875,7 @@ class _RouterSettingsDialog(QtWidgets.QDialog):
             backend=backend,
             system_sam_host=self._system_host.text().strip() or "127.0.0.1",
             system_sam_port=int(self._system_port.value()),
+            system_sam_timeout=float(self._system_timeout.value()),
             allow_remote_sam=self._allow_remote.isChecked(),
             bundled_sam_host="127.0.0.1",
             bundled_sam_port=int(self._bundled_sam_port.value()),
@@ -7605,7 +7618,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         # если вдруг имя профиля уже содержит служебный маркер в конце (" •"),
         # аккуратно убираем его, чтобы заголовок не заканчивался кружком.
         clean_profile = self.profile.rstrip(" •")
-        self._window_title_base = f"I2PChat @ {clean_profile}"
+        self._window_title_base = f"WISP @ {clean_profile}"
         self._unread_by_peer: dict[str, int] = {}
         self._status_send_in_flight = False
         self._file_orchestrators: dict[str, OutboundFileOrchestrator] = {}
@@ -12538,79 +12551,28 @@ class ChatWindow(QtWidgets.QMainWindow):
         if ok and text.strip():
             self.core.profile_password = text.strip()
 
-    def _persist_system_sam_backend(self, settings: RouterSettings) -> RouterSettings:
-        fallback = normalize_router_settings(
-            RouterSettings(
-                **{
-                    **asdict(settings),
-                    "backend": "system",
-                    "bundled_auto_start": False,
-                }
-            )
-        )
-        self._router_settings = fallback
-        save_router_settings(fallback)
-        self._active_http_proxy_address = ("127.0.0.1", 4444)
-        return fallback
+    def _bundled_watchdog_event(self, message: str) -> None:
+        try:
+            self.handle_system(message)
+        except Exception:
+            logger.debug("Could not deliver router watchdog event to UI", exc_info=True)
 
     async def _ensure_router_backend_ready(self) -> tuple[str, int]:
         settings = normalize_router_settings(self._router_settings)
         self._router_settings = settings
-        sys_host = settings.system_sam_host
-        sys_port = int(settings.system_sam_port)
-
-        async def _system_sam_ready(timeout: float = 2.0) -> bool:
-            if not is_tcp_open(sys_host, sys_port):
-                return False
-            try:
-                await probe_sam_hello(sys_host, sys_port, timeout=timeout)
-                return True
-            except Exception:
-                return False
-
-        # If I2P Daemon GUI (or any system SAM) is already healthy, prefer it over
-        # launching bundled i2pd. Otherwise BlindBox/core keep targeting a dead
-        # bundled port (e.g. :17656) and Send stays disabled.
-        if settings.backend == "bundled" and await _system_sam_ready():
-            bundled_host = settings.bundled_sam_host
-            bundled_port = int(settings.bundled_sam_port)
-            bundled_ready = False
-            if is_tcp_open(bundled_host, bundled_port):
-                try:
-                    await probe_sam_hello(bundled_host, bundled_port, timeout=1.0)
-                    bundled_ready = True
-                except Exception:
-                    bundled_ready = False
-            if not bundled_ready:
-                logger.warning(
-                    "Bundled SAM %s:%s not ready; using system SAM %s:%s",
-                    bundled_host,
-                    bundled_port,
-                    sys_host,
-                    sys_port,
-                )
-                self._persist_system_sam_backend(settings)
-                try:
-                    await wait_for_sam_ready(sys_host, sys_port, timeout=15.0)
-                except TimeoutError:
-                    pass
-                self.handle_system(
-                    f"Using system SAM {sys_host}:{sys_port} "
-                    f"(bundled SAM {bundled_host}:{bundled_port} is not ready)."
-                )
-                return (sys_host, sys_port)
-
         save_router_settings(self._router_settings)
 
-        if self._router_settings.backend == "system":
+        if settings.backend == "system":
             self._active_http_proxy_address = ("127.0.0.1", 4444)
-            host = self._router_settings.system_sam_host
-            port = int(self._router_settings.system_sam_port)
+            host = settings.system_sam_host
+            port = int(settings.system_sam_port)
             # If something already listens (router restart / settings apply), wait for a
             # real SAM HELLO instead of racing init_session into ConnectionReset/BrokenPipe.
             if is_tcp_open(host, port):
                 try:
-                    await wait_for_sam_ready(host, port, timeout=45.0)
+                    await wait_for_sam_ready(
+                        host, port, timeout=float(settings.system_sam_timeout)
+                    )
                 except TimeoutError:
                     pass
             return (host, port)
@@ -12625,32 +12587,24 @@ class ChatWindow(QtWidgets.QMainWindow):
         try:
             sam_address = await manager.start()
         except Exception as bundled_exc:
-            # Common on macOS when I2P Daemon GUI already owns SAM: bundled i2pd
-            # exits before readiness while system SAM on :7656 is fine.
-            if not await _system_sam_ready(timeout=3.0):
-                raise
-            try:
-                await wait_for_sam_ready(sys_host, sys_port, timeout=15.0)
-            except Exception:
-                raise bundled_exc from None
-            logger.warning(
-                "Bundled i2pd failed (%s); using system SAM %s:%s",
-                bundled_exc,
-                sys_host,
-                sys_port,
-            )
+            # Never silently switch to an external/system router: WISP was asked
+            # to run its bundled i2pd, and hiding a failure would change the
+            # privacy/network path without the user's consent.
             try:
                 await manager.stop()
             except Exception:
                 pass
             self._bundled_router_manager = None
-            self._persist_system_sam_backend(settings)
-            self.handle_system(
-                f"Bundled router failed; switched to system SAM {sys_host}:{sys_port}."
-            )
-            return (sys_host, sys_port)
+            self._active_http_proxy_address = None
+            err = str(bundled_exc).strip() or type(bundled_exc).__name__
+            raise RuntimeError(
+                f"Built-in i2pd router failed to start: {err} "
+                "Open Router settings to inspect the log, change ports, or explicitly "
+                "select an external router."
+            ) from bundled_exc
 
         self._bundled_router_manager = manager
+        manager.start_watchdog(on_event=self._bundled_watchdog_event)
         self._active_http_proxy_address = manager.http_proxy_address()
         return sam_address
 
@@ -14463,7 +14417,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         files.setPlaceholderText("Empty = downloads/")
         images.setPlaceholderText("Empty = images/")
         ephemeral_box = QtWidgets.QCheckBox(
-            "Do not keep files. They are deleted when I2PChat closes or you switch profile.",
+            "Do not keep files. They are deleted when WISP closes or you switch profile.",
             dlg,
         )
         ephemeral_box.setChecked(ephemeral)
@@ -15066,7 +15020,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             self,
             "Export profile backup",
             os.path.join(get_profiles_dir(), f"{self.profile}.i2pchat-profile-backup"),
-            "I2PChat backup (*.i2pchat-profile-backup);;All Files (*)",
+            "WISP backup (*.i2pchat-profile-backup);;All Files (*)",
         )
         if not path:
             return
@@ -15095,7 +15049,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             self,
             "Import profile backup",
             get_profiles_dir(),
-            "I2PChat backup (*.i2pchat-profile-backup);;All Files (*)",
+            "WISP backup (*.i2pchat-profile-backup);;All Files (*)",
         )
         if not path:
             return
@@ -15136,7 +15090,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             self,
             "Export history backup",
             os.path.join(get_profiles_dir(), f"{self.profile}.i2pchat-history-backup"),
-            "I2PChat history backup (*.i2pchat-history-backup);;All Files (*)",
+            "WISP history backup (*.i2pchat-history-backup);;All Files (*)",
         )
         if not path:
             return
@@ -15163,7 +15117,7 @@ class ChatWindow(QtWidgets.QMainWindow):
             self,
             "Import history backup",
             get_profiles_dir(),
-            "I2PChat history backup (*.i2pchat-history-backup);;All Files (*)",
+            "WISP history backup (*.i2pchat-history-backup);;All Files (*)",
         )
         if not path:
             return
@@ -15580,7 +15534,7 @@ class ChatWindow(QtWidgets.QMainWindow):
 
         example_btn = QtWidgets.QPushButton("Example server…", dlg)
         example_btn.setToolTip(
-            "Step-by-step: Python, i2pd, systemd, and ~/.i2pchat-blindbox/.env (one scenario)."
+            "Step-by-step: Python, i2pd, systemd, and ~/.i2pchat-blindbox/.env (one scenario; legacy path kept for compatibility)."
         )
         example_btn.clicked.connect(
             lambda: self._show_blindbox_local_server_example_dialog(dlg)
@@ -15895,7 +15849,7 @@ class ChatWindow(QtWidgets.QMainWindow):
         self._clear_chat_model_items()
         self.profile = profile_resolved
         clean_profile = self.profile.rstrip(" •")
-        self._window_title_base = f"I2PChat @ {clean_profile}"
+        self._window_title_base = f"WISP @ {clean_profile}"
         self._unread_by_peer = {}
         sam_address = await self._ensure_router_backend_ready()
         self._active_sam_address = sam_address
@@ -16570,6 +16524,17 @@ def main() -> None:
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     else:
         app = QtWidgets.QApplication.instance() or I2PChatQApplication(sys.argv)
+    app.setApplicationName("WISP")
+    app.setApplicationDisplayName("WISP")
+    app.setOrganizationName("WISP")
+    if hasattr(app, "setDesktopFileName"):
+        app.setDesktopFileName("wisp")
+    try:
+        _icon_path = _resolve_local_asset("icon.png")
+        if _icon_path:
+            app.setWindowIcon(QtGui.QIcon(_icon_path))
+    except Exception:
+        logger.debug("Could not load WISP application icon", exc_info=True)
     apply_tooltip_handling(app)
     saved_lang = load_saved_ui_language()
     if saved_lang:

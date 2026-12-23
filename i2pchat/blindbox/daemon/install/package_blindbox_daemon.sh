@@ -12,7 +12,7 @@ if [[ ! -f "${VERSION_FILE}" ]]; then
 fi
 
 VERSION="$(tr -d '\r\n' < "${VERSION_FILE}")"
-OUT_DIR="${REPO_ROOT}/dist/I2PChat-BlindBox-daemon-v${VERSION}"
+OUT_DIR="${REPO_ROOT}/dist/WISP-BlindBox-daemon-v${VERSION}"
 
 rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}/daemon" "${OUT_DIR}/systemd" "${OUT_DIR}/fail2ban" "${OUT_DIR}/install"
@@ -28,7 +28,7 @@ install -m 0755 "${SCRIPT_DIR}/install_blindbox_daemon.sh" "${OUT_DIR}/install/i
 install -m 0755 "${SCRIPT_DIR}/install.sh" "${OUT_DIR}/install/install.sh"
 
 cat > "${OUT_DIR}/README.txt" <<EOF
-I2PChat BlindBox daemon bundle v${VERSION}
+WISP BlindBox daemon bundle v${VERSION}
 
 Install from source package:
   python3 -m i2pchat.blindbox.daemon

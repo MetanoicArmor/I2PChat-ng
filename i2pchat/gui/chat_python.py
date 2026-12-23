@@ -27,6 +27,7 @@ from textual.widgets import Button, DataTable, Footer, Input, RadioSet, RichLog,
 
 from i2pchat.blindbox.blindbox_diagnostics import build_blindbox_diagnostics_text
 from i2pchat.router.bundled_i2pd import BundledI2pdManager
+from i2pchat.router.runtime import is_tcp_open, wait_for_sam_ready
 from i2pchat.router.settings import (
     DEFAULT_TUNNEL_LENGTH,
     MAX_TUNNEL_LENGTH,
@@ -243,6 +244,8 @@ class ChatRichLog(RichLog):
 class I2PChat(App):
     """Textual TUI frontend for I2PChatCore with command-driven parity features."""
 
+    TITLE = "WISP"
+
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("ctrl+q", "quit", "Quit"),
@@ -360,11 +363,8 @@ class I2PChat(App):
 
     @classmethod
     def _load_tui_router_settings(cls) -> RouterSettings:
-        """Keep TUI startup fast by defaulting to external/system SAM until prefs explicitly exist."""
-        settings = normalize_router_settings(load_router_settings())
-        if cls._tui_router_prefs_exist():
-            return settings
-        return replace(settings, backend="system", bundled_auto_start=False)
+        """Load WISP router settings; fresh installs default to bundled i2pd on loopback."""
+        return normalize_router_settings(load_router_settings())
 
     # ----- compose / widgets -----
 
@@ -672,6 +672,12 @@ class I2PChat(App):
         )
         return value or ""
 
+    def _bundled_watchdog_event(self, message: str) -> None:
+        try:
+            self.post("system", message)
+        except Exception:
+            pass
+
     async def _ensure_router_backend_ready(self) -> tuple[str, int]:
         settings = normalize_router_settings(self._router_settings)
         self._router_settings = settings
@@ -679,7 +685,16 @@ class I2PChat(App):
             save_router_settings(settings)
         if settings.backend == "system":
             self._active_http_proxy_address = ("127.0.0.1", 4444)
-            return (settings.system_sam_host, int(settings.system_sam_port))
+            host = settings.system_sam_host
+            port = int(settings.system_sam_port)
+            if is_tcp_open(host, port):
+                try:
+                    await wait_for_sam_ready(
+                        host, port, timeout=float(settings.system_sam_timeout)
+                    )
+                except TimeoutError:
+                    pass
+            return (host, port)
         if self._bundled_router_manager is None:
             self._bundled_router_manager = BundledI2pdManager(settings)
         manager = self._bundled_router_manager
@@ -695,6 +710,7 @@ class I2PChat(App):
         finally:
             if start_task.done() and self._bundled_start_task is start_task:
                 self._bundled_start_task = None
+        manager.start_watchdog(on_event=self._bundled_watchdog_event)
         self._active_http_proxy_address = manager.http_proxy_address()
         return sam_address
 
@@ -2370,11 +2386,12 @@ class I2PChat(App):
     def _router_status_line(self) -> str:
         configured = self._router_settings.backend
         source = "saved" if self._router_settings_explicit else "tui-default"
-        active_runtime = (
-            "bundled i2pd (managed by TUI)"
-            if self._bundled_router_manager is not None
-            else "external/system SAM"
-        )
+        if self._bundled_router_manager is not None:
+            active_runtime = "bundled i2pd (managed by TUI)"
+        elif configured == "bundled":
+            active_runtime = "bundled i2pd selected (not started yet)"
+        else:
+            active_runtime = "external/system SAM"
         sam = self._active_sam_address or (
             self._router_settings.system_sam_host,
             int(self._router_settings.system_sam_port),
@@ -2505,8 +2522,10 @@ class I2PChat(App):
             await self._apply_router_settings(
                 self._load_tui_router_settings(),
                 explicit=False,
-                reason=
-                "Router backend reset to TUI default (system SAM unless prefs are saved)."
+                reason=(
+                    "Router backend reset to WISP default "
+                    "(built-in i2pd unless prefs are saved)."
+                ),
             )
             return
         if (
@@ -4117,6 +4136,8 @@ class TuiRouterScreen(ModalScreen[None]):
             yield Input("", id="router_system_host")
             yield Static("System SAM port", classes="router_label")
             yield Input("", id="router_system_port")
+            yield Static("System SAM readiness timeout, seconds (1-300)", classes="router_label")
+            yield Input("", id="router_system_timeout")
             yield Switch(False, id="router_allow_remote")
             yield Static(
                 "Router on another machine (local network or Yggdrasil). The SAM connection is not encrypted.",
@@ -4159,6 +4180,9 @@ class TuiRouterScreen(ModalScreen[None]):
         self.query_one("#router_tunnel_length", Input).value = str(settings.tunnel_length)
         self.query_one("#router_system_host", Input).value = settings.system_sam_host
         self.query_one("#router_system_port", Input).value = str(settings.system_sam_port)
+        self.query_one("#router_system_timeout", Input).value = (
+            f"{float(settings.system_sam_timeout):g}"
+        )
         self.query_one("#router_allow_remote", Switch).value = (
             settings.allow_remote_sam or allow_remote_system_sam()
         )
@@ -4188,10 +4212,11 @@ class TuiRouterScreen(ModalScreen[None]):
             + (
                 "Bundled router is disabled in this build; external/system SAM only."
                 if not bundled_i2pd_allowed()
-                else
-                "TUI default = external/system SAM until you explicitly save bundled."
-                if not self.host._router_settings_explicit
-                else "This backend choice is saved in router_prefs.json and reused next start."
+                else (
+                    "Default = built-in i2pd; choose System I2P only for an external SAM router."
+                    if not self.host._router_settings_explicit
+                    else "This backend choice is saved in router_prefs.json and reused next start."
+                )
             )
         )
 
@@ -4211,10 +4236,23 @@ class TuiRouterScreen(ModalScreen[None]):
             )
             return None
         try:
+            sam_timeout = float(
+                self.query_one("#router_system_timeout", Input).value.strip()
+            )
+        except ValueError:
+            self.host.post("error", "System SAM readiness timeout must be a number.")
+            return None
+        if not 1.0 <= sam_timeout <= 300.0:
+            self.host.post(
+                "error", "System SAM readiness timeout must be between 1 and 300 seconds."
+            )
+            return None
+        try:
             return replace(
                 self.host._router_settings,
                 system_sam_host=self.query_one("#router_system_host", Input).value.strip() or "127.0.0.1",
                 system_sam_port=int(self.query_one("#router_system_port", Input).value.strip()),
+                system_sam_timeout=sam_timeout,
                 allow_remote_sam=self.query_one("#router_allow_remote", Switch).value,
                 bundled_sam_host=self.query_one("#router_bundled_host", Input).value.strip() or "127.0.0.1",
                 bundled_sam_port=int(self.query_one("#router_bundled_sam_port", Input).value.strip()),
@@ -4992,7 +5030,7 @@ class TuiSettingsScreen(ModalScreen[None]):
             yield Static("Images folder (empty = images/)", classes="settings_label")
             yield Input("", id="settings_images_dir")
             yield Static(
-                "Do not keep received files. Closing I2PChat or switching profile deletes them. Save as… can keep one file.",
+                "Do not keep received files. Closing WISP or switching profile deletes them. Save as… can keep one file.",
                 classes="settings_label",
             )
             yield Switch(False, id="settings_ephemeral_media")

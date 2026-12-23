@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Loopback replica for i2pd; optional BLINDBOX_AUTH_TOKEN in ~/.i2pchat-blindbox/.env (see I2PChat examples).
+# Loopback replica for i2pd; optional BLINDBOX_AUTH_TOKEN in ~/.i2pchat-blindbox/.env (see WISP examples).
 import asyncio
 import collections
 import hashlib

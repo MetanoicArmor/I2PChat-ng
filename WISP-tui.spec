@@ -1,8 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 """Slim PyInstaller bundle: Textual TUI only (no PyQt6 / qasync).
 
-Release TUI zips use this output under dist/I2PChat-tui/.
-The main I2PChat.spec still produces dist/I2PChat/ for GUI + in-.app TUI (shared Qt onedir).
+Release TUI zips use this output under dist/WISP-tui/.
+The main WISP.spec still produces dist/WISP/ for GUI + in-.app TUI (shared Qt onedir).
 """
 import glob
 import os
@@ -10,7 +10,7 @@ import sys
 
 _SPECDIR = os.path.dirname(os.path.abspath(SPEC))
 
-_icon_file = 'i2pchat.ico' if sys.platform == 'win32' else 'icon.png'
+_icon_file = 'wisp.ico' if sys.platform == 'win32' else 'icon.png'
 
 _i2pd_binaries = []
 if sys.platform == 'darwin':
@@ -77,6 +77,13 @@ else:
 
 _tui_datas = [
     ('VERSION', '.'),
+    ('LICENSE', '.'),
+    ('THIRD_PARTY_NOTICES.md', '.'),
+    ('AUTHORS', '.'),
+    ('CHANGELOG.md', '.'),
+    ('icon.png', '.'),
+    ('vendor/i2pd/i2pd.sha256', 'vendor/i2pd'),
+    ('vendor/i2pd/LICENSE', 'vendor/i2pd'),
     ('i2pchat/blindbox/blindbox_server_example.py', 'i2pchat/blindbox'),
     ('i2pchat/blindbox/blindbox_service_standalone.py', 'i2pchat/blindbox'),
     ('i2pchat/blindbox/fail2ban', 'i2pchat/blindbox/fail2ban'),
@@ -155,7 +162,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='I2PChat-tui',
+    name='WISP-tui',
     console=True,
     **_exe_common,
 )
@@ -167,5 +174,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='I2PChat-tui',
+    name='WISP-tui',
 )

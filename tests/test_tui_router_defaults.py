@@ -7,12 +7,13 @@ import pytest
 pytest.importorskip("textual.app", exc_type=ImportError)
 
 
-def test_tui_defaults_to_system_router_when_router_prefs_are_absent(
+def test_tui_defaults_to_bundled_router_when_router_prefs_are_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from i2pchat.gui.chat_python import I2PChat
     from i2pchat.router.settings import RouterSettings
 
+    monkeypatch.setattr("i2pchat.router.settings.bundled_i2pd_allowed", lambda: True)
     monkeypatch.setattr(
         "i2pchat.gui.chat_python.load_router_settings",
         lambda: RouterSettings(backend="bundled", bundled_auto_start=True),
@@ -25,8 +26,9 @@ def test_tui_defaults_to_system_router_when_router_prefs_are_absent(
 
     settings = I2PChat._load_tui_router_settings()
 
-    assert settings.backend == "system"
-    assert settings.bundled_auto_start is False
+    assert settings.backend == "bundled"
+    assert settings.bundled_auto_start is True
+    assert settings.bundled_sam_port == 7656
 
 
 def test_tui_respects_explicit_saved_router_backend_choice(
@@ -170,15 +172,15 @@ def test_tui_router_status_line_marks_default_mode() -> None:
     from i2pchat.router.settings import RouterSettings
 
     app = object.__new__(I2PChat)
-    app._router_settings = RouterSettings(backend="system")
+    app._router_settings = RouterSettings(backend="bundled")
     app._router_settings_explicit = False
     app._active_sam_address = None
     app._bundled_router_manager = None
 
     line = I2PChat._router_status_line(app)
 
-    assert "Configured router: system (tui-default)" in line
-    assert "Active runtime: external/system SAM" in line
+    assert "Configured router: bundled (tui-default)" in line
+    assert "Active runtime: bundled i2pd selected (not started yet)" in line
 
 
 def test_tui_set_router_backend_persists_and_restarts(

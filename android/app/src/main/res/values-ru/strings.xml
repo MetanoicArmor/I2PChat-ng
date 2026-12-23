@@ -3,7 +3,7 @@
     <string name="chat_channel">Сессия чата</string>
     <string name="messages_channel">Сообщения</string>
     <string name="trust_channel">Доверенные контакты</string>
-    <string name="router_notification">I2PChat подключён к I2P. Пока туннели активны, расходуется батарея.</string>
+    <string name="router_notification">WISP подключён к I2P. Пока туннели активны, расходуется батарея.</string>
     <string name="chat_notification">Профиль «%1$s» остаётся онлайн, чтобы принимать сообщения. Нажмите, чтобы открыть.</string>
 
     <string name="action_cancel">Отмена</string>
@@ -91,7 +91,7 @@
     <string name="tab_chats">Чаты</string>
     <string name="tab_settings">Настройки</string>
 
-    <string name="title_with_profile">I2PChat @ %1$s</string>
+    <string name="title_with_profile">WISP @ %1$s</string>
     <string name="menu_new_chat">Новый чат</string>
     <string name="menu_new_group">Новая группа</string>
     <string name="menu_switch_profile">Сменить профиль</string>
@@ -170,14 +170,14 @@
     <string name="save_retention">Сохранить</string>
     <string name="foreground_note">I2P работает на телефоне как постоянная фоновая служба. Это нужно, чтобы туннели оставались активными; расходуется батарея.</string>
     <string name="background_access_title">Работа в фоне</string>
-    <string name="background_access_body">I2PChat нужны постоянное уведомление и снятие ограничений батареи, чтобы чат и роутер не завершались при сворачивании. Без этого сессия часто падает.</string>
+    <string name="background_access_body">WISP нужны постоянное уведомление и снятие ограничений батареи, чтобы чат и роутер не завершались при сворачивании. Без этого сессия часто падает.</string>
     <string name="background_access_allow">Разрешить</string>
     <string name="background_access_later">Позже</string>
     <string name="background_access_status">Разрешение на фон: %1$s</string>
     <string name="background_access_granted">выдано</string>
     <string name="background_access_denied">не выдано</string>
     <string name="background_access_enable">Включить работу в фоне</string>
-    <string name="background_access_hint">Включите уведомления и отключите оптимизацию батареи для I2PChat. После смены системных настроек откройте этот экран снова.</string>
+    <string name="background_access_hint">Включите уведомления и отключите оптимизацию батареи для WISP. После смены системных настроек откройте этот экран снова.</string>
     <string name="exit_app">Выход</string>
     <string name="exit_hint">Оставить I2P в фоне или завершить работу и остановить роутер.</string>
     <string name="exit_background">Оставить в фоне</string>

@@ -20,7 +20,7 @@ if [[ -z "$BUNDLE_ID" ]]; then
   BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)"
 fi
 if [[ -z "$BUNDLE_ID" ]]; then
-  BUNDLE_ID="net.i2pchat.I2PChat"
+  BUNDLE_ID="org.wisp.messenger"
 fi
 
 add_bndl_plist() {

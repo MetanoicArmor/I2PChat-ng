@@ -71,7 +71,7 @@ GITHUB_TOKEN=ghp_your_token_here python3 scripts/sync_github_backlog.py
 By default, the script targets:
 
 ```text
-MetanoicArmor/I2PChat
+papanya02/wisp
 ```
 
 ### Run against another repository

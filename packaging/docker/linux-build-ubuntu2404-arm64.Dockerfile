@@ -1,4 +1,4 @@
-# Build environment for I2PChat Linux **aarch64** artifacts (AppImage + zips) on Ubuntu 24.04.
+# Build environment for WISP Linux **aarch64** artifacts (AppImage + zips) on Ubuntu 24.04.
 # Image: deps only; mount repo at /src and run ./build-linux.sh (see packaging/docker/README.md).
 # Platform: pass `docker buildx build --platform linux/arm64` (no fixed FROM --platform — BuildKit lint).
 FROM ubuntu:24.04

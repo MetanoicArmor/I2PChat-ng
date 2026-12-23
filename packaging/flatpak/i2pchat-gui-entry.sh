@@ -1,2 +1,2 @@
 #!/bin/sh
-exec /app/bin/I2PChat.AppImage "$@"
+exec /app/bin/WISP.AppImage "$@"

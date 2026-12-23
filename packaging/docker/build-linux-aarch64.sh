@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build **both** Linux aarch64 release artifacts in Docker (same as ./build-linux.sh end-to-end):
 #   1) GUI — PyInstaller + AppImage → dist/…AppImage; zip по умолчанию **portable** (бинарники в корне zip)
-#   2) TUI — PyInstaller slim + zip → I2PChat-linux-aarch64-tui-v*.zip
+#   2) TUI — PyInstaller slim + zip → WISP-linux-aarch64-tui-v*.zip
 # Релизные zip лежат в корне репо (канон для SHA256SUMS); в dist/ — AppImage и onedir PyInstaller.
 #
 # Prerequisites:
@@ -12,8 +12,8 @@
 # Usage (repo root):
 #   ./packaging/docker/build-linux-aarch64.sh
 #
-# По умолчанию GUI zip — **portable** (в корне архива: I2PChat, I2PChat-tui, _internal, vendor).
-# AppImage по-прежнему собирается в dist/ и I2PChat.AppImage в корне репо.
+# По умолчанию GUI zip — **portable** (в корне архива: WISP, WISP-tui, _internal, vendor).
+# AppImage по-прежнему собирается в dist/ и WISP.AppImage в корне репо.
 # Как в CI (один AppImage в zip): I2PCHAT_LINUX_GUI_ZIP_MODE=appimage ./packaging/docker/build-linux-aarch64.sh
 set -euo pipefail
 
@@ -46,8 +46,8 @@ docker run --rm --platform linux/arm64 \
   ./build-linux.sh
 
 VER="$(tr -d '\r\n' < "${ROOT}/VERSION")"
-ZIP_GUI="${ROOT}/I2PChat-linux-aarch64-v${VER}.zip"
-ZIP_TUI="${ROOT}/I2PChat-linux-aarch64-tui-v${VER}.zip"
+ZIP_GUI="${ROOT}/WISP-linux-aarch64-v${VER}.zip"
+ZIP_TUI="${ROOT}/WISP-linux-aarch64-tui-v${VER}.zip"
 for f in "${ZIP_GUI}" "${ZIP_TUI}"; do
   if [[ ! -f "${f}" ]]; then
     echo "ERROR: после сборки должны быть оба zip (GUI + TUI), отсутствует: ${f}" >&2

@@ -18,10 +18,11 @@ modules:
     build-commands:
       - install -d /app/i2pchat-tui
       - cp -a i2pchat-tui usr /app/i2pchat-tui/
-      - chmod +x /app/i2pchat-tui/i2pchat-tui /app/i2pchat-tui/usr/bin/I2PChat-tui
+      - chmod +x /app/i2pchat-tui/i2pchat-tui /app/i2pchat-tui/usr/bin/WISP-tui
       - install -d /app/bin
       - ln -s /app/i2pchat-tui/i2pchat-tui /app/bin/i2pchat-tui
     sources:
       - type: archive
-        url: https://github.com/MetanoicArmor/I2PChat/releases/download/v1.2.3/I2PChat-linux-x86_64-tui-v1.2.3.zip
-        sha256: 'afea5ce6ff31db968a847747de5801dbff039146eca78006ca306b2a12910ad6'
+        url: https://github.com/papanya02/wisp/releases/download/v1.8.0/WISP-linux-x86_64-tui-v1.8.0.zip
+        # Placeholder until the first WISP release is published; replace via packaging/refresh-checksums.sh.
+        sha256: '0000000000000000000000000000000000000000000000000000000000000000'

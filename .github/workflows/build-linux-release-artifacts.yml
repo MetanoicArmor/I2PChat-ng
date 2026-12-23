@@ -78,15 +78,15 @@ jobs:
           persist-credentials: false
           ref: ${{ steps.meta.outputs.checkout_ref }}
 
-      # Tags like v1.2.3 predate I2PChat-tui.spec / TUI zip in build-linux.sh — users often leave source_ref empty.
+      # Tags like v1.2.3 predate WISP-tui.spec / TUI zip in build-linux.sh — users often leave source_ref empty.
       - name: Use python for packaging when tag tree has no TUI spec
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          if [ -f I2PChat-tui.spec ]; then
-            echo "I2PChat-tui.spec present — continuing with checked-out ref"
+          if [ -f WISP-tui.spec ]; then
+            echo "WISP-tui.spec present — continuing with checked-out ref"
             exit 0
           fi
-          echo "No I2PChat-tui.spec here — shallow-fetching origin/python for current packaging scripts"
+          echo "No WISP-tui.spec here — shallow-fetching origin/python for current packaging scripts"
           git fetch --depth=1 origin python
           git checkout -f FETCH_HEAD
           FILE_VER="$(tr -d '\r\n' < VERSION)"
@@ -125,7 +125,7 @@ jobs:
       - name: Verify TUI zip on clean Ubuntu 22.04 (glibc smoke)
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          export ZIP="I2PChat-linux-x86_64-tui-v${VER}.zip"
+          export ZIP="WISP-linux-x86_64-tui-v${VER}.zip"
           docker run --rm -v "$PWD:/ws:ro" -e "ZIP=$ZIP" ubuntu:22.04 bash -ceu "
             apt-get update -qq
             apt-get install -y -qq unzip ca-certificates
@@ -157,8 +157,8 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           VER="${{ steps.meta.outputs.ver }}"
-          ZIP_GUI="I2PChat-linux-x86_64-v${VER}.zip"
-          ZIP_TUI="I2PChat-linux-x86_64-tui-v${VER}.zip"
+          ZIP_GUI="WISP-linux-x86_64-v${VER}.zip"
+          ZIP_TUI="WISP-linux-x86_64-tui-v${VER}.zip"
           for f in "$ZIP_GUI" "$ZIP_TUI" SHA256SUMS; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing $f" >&2
@@ -176,7 +176,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --clobber
 
-  # Same as `build` but on arm64 — produces I2PChat-linux-aarch64-*.zip (not on ubuntu-22.04 amd64).
+  # Same as `build` but on arm64 — produces WISP-linux-aarch64-*.zip (not on ubuntu-22.04 amd64).
   build-aarch64:
     runs-on: ubuntu-22.04-arm
     env:
@@ -236,11 +236,11 @@ jobs:
       - name: Use python for packaging when tag tree has no TUI spec
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          if [ -f I2PChat-tui.spec ]; then
-            echo "I2PChat-tui.spec present — continuing with checked-out ref"
+          if [ -f WISP-tui.spec ]; then
+            echo "WISP-tui.spec present — continuing with checked-out ref"
             exit 0
           fi
-          echo "No I2PChat-tui.spec here — shallow-fetching origin/python for current packaging scripts"
+          echo "No WISP-tui.spec here — shallow-fetching origin/python for current packaging scripts"
           git fetch --depth=1 origin python
           git checkout -f FETCH_HEAD
           FILE_VER="$(tr -d '\r\n' < VERSION)"
@@ -287,7 +287,7 @@ jobs:
       - name: Verify TUI zip on clean Ubuntu 22.04 arm64 (glibc smoke)
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          export ZIP="I2PChat-linux-aarch64-tui-v${VER}.zip"
+          export ZIP="WISP-linux-aarch64-tui-v${VER}.zip"
           docker run --rm -v "$PWD:/ws:ro" -e "ZIP=$ZIP" ubuntu:22.04 bash -ceu "
             apt-get update -qq
             apt-get install -y -qq unzip ca-certificates
@@ -319,8 +319,8 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           VER="${{ steps.meta.outputs.ver }}"
-          ZIP_GUI="I2PChat-linux-aarch64-v${VER}.zip"
-          ZIP_TUI="I2PChat-linux-aarch64-tui-v${VER}.zip"
+          ZIP_GUI="WISP-linux-aarch64-v${VER}.zip"
+          ZIP_TUI="WISP-linux-aarch64-tui-v${VER}.zip"
           for f in "$ZIP_GUI" "$ZIP_TUI" SHA256SUMS; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing $f" >&2

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=I2P Chat (TUI)
+Name=WISP (TUI)
 Comment=Terminal chat over I2P
 Exec=i2pchat-tui
-Icon=i2pchat-tui
+Icon=wisp-tui
 Terminal=true
 Categories=Network;Chat;

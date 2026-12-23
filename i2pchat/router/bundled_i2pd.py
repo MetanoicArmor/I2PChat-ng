@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass
 import hashlib
 import hmac
+import inspect
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 logger = logging.getLogger("i2pchat.router.bundled_i2pd")
 
@@ -228,24 +229,54 @@ def resolve_bundled_i2pd_binary() -> Optional[str]:
     return None
 
 
-def _read_pinned_i2pd_sha256(binary: str) -> Optional[str]:
-    """Read the pinned SHA-256 for the bundled i2pd from a sidecar file.
+def _valid_sha256_hex(token: str) -> Optional[str]:
+    token = token.strip().lower()
+    if len(token) == 64 and all(c in "0123456789abcdef" for c in token):
+        return token
+    return None
 
-    Looks for ``<binary>.sha256`` (either a bare hex digest or the standard
-    ``<digest>  <filename>`` format). Release builds ship this sidecar next to
-    the binary; the release archive itself is SHA256SUMS+GPG signed, so the
-    sidecar is trustworthy for anyone who verified the download.
+
+def _read_pinned_i2pd_sha256(binary: str) -> Optional[str]:
+    """Read the pinned SHA-256 for the bundled i2pd.
+
+    Prefers a ``<binary>.sha256`` sidecar (bare hex or standard
+    ``<digest>  <filename>`` format). Packaging may instead ship the shared
+    ``vendor/i2pd/i2pd.sha256`` manifest (``<digest>  <platform>/<binary>``)
+    next to the ``windows-x64`` / ``linux-*`` directories; that manifest is
+    consulted as a fallback and must contain the entry for this binary.
+    Release builds also sign ``SHA256SUMS``.
     """
     sidecar = binary + ".sha256"
     try:
         raw = Path(sidecar).read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
+        raw = ""
+    if raw:
+        token = _valid_sha256_hex(raw.split()[0])
+        if token is not None:
+            return token
+
+    binary_path = Path(binary)
+    try:
+        rel = binary_path.relative_to(binary_path.parents[1]).as_posix()
+    except (IndexError, ValueError):
         return None
-    if not raw:
+    manifest = binary_path.parents[1] / "i2pd.sha256"
+    try:
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
         return None
-    token = raw.split()[0].strip().lower()
-    if len(token) == 64 and all(c in "0123456789abcdef" for c in token):
-        return token
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split()
+        if len(parts) < 2:
+            continue
+        digest = _valid_sha256_hex(parts[0])
+        entry = parts[1].lstrip("*")
+        if digest is not None and entry.replace("\\", "/") == rel:
+            return digest
     return None
 
 
@@ -352,6 +383,9 @@ class BundledI2pdManager:
         self._log_handle = None
         self._managed_pid: int | None = None
         self._launch_pid: int | None = None
+        self._watch_task: asyncio.Task[None] | None = None
+        self._watch_stop = False
+        self._watch_restarts = 0
 
     def sam_address(self) -> tuple[str, int]:
         if self._runtime is None:
@@ -1110,7 +1144,120 @@ class BundledI2pdManager:
 
     def is_running(self) -> bool:
         proc = self._proc
-        return proc is not None and proc.returncode is None
+        if proc is not None:
+            return proc.returncode is None
+        pid = self._managed_pid
+        return bool(pid is not None and self._pid_alive(pid))
+
+    def start_watchdog(
+        self,
+        *,
+        interval: float = 2.0,
+        max_restarts: int = 3,
+        restart_backoff: float = 1.0,
+        on_event: Optional[Callable[[str], Any]] = None,
+    ) -> None:
+        """Monitor the managed i2pd child and restart it if it crashes.
+
+        The watchdog only manages the child started/adopted by this manager. It
+        never touches an externally managed router, and it stops when
+        :meth:`stop` is called. Restarts are bounded to avoid crash loops.
+        """
+        if self._watch_task is not None and not self._watch_task.done():
+            return
+        self._watch_stop = False
+        self._watch_restarts = 0
+        self._watch_task = asyncio.create_task(
+            self._watch_loop(
+                interval=max(0.05, float(interval)),
+                max_restarts=max(0, int(max_restarts)),
+                restart_backoff=max(0.0, float(restart_backoff)),
+                on_event=on_event,
+            )
+        )
+
+    async def _emit_watch_event(
+        self, on_event: Optional[Callable[[str], Any]], message: str
+    ) -> None:
+        logger.warning("%s", message)
+        if on_event is None:
+            return
+        try:
+            result = on_event(message)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            logger.debug("Router watchdog callback failed: %s", exc)
+
+    def _watchdog_process_crashed(self) -> bool:
+        proc = self._proc
+        if proc is not None:
+            return proc.returncode is not None
+        pid = self._managed_pid
+        return bool(pid is not None and not self._pid_alive(pid))
+
+    async def _watch_loop(
+        self,
+        *,
+        interval: float,
+        max_restarts: int,
+        restart_backoff: float,
+        on_event: Optional[Callable[[str], Any]],
+    ) -> None:
+        try:
+            while not self._watch_stop:
+                await asyncio.sleep(interval)
+                if self._watch_stop or not self._watchdog_process_crashed():
+                    continue
+                if self._watch_restarts >= max_restarts:
+                    await self._emit_watch_event(
+                        on_event,
+                        "Built-in i2pd keeps stopping; automatic restart limit reached. "
+                        "Open Router settings to check the log.",
+                    )
+                    return
+                self._watch_restarts += 1
+                attempt = self._watch_restarts
+                await self._emit_watch_event(
+                    on_event,
+                    f"Built-in i2pd stopped unexpectedly; restarting ({attempt}/{max_restarts})…",
+                )
+                try:
+                    await self._stop_process()
+                    await asyncio.sleep(
+                        min(restart_backoff * (2 ** (attempt - 1)), 8.0)
+                    )
+                    if self._watch_stop:
+                        return
+                    sam_address = await self.start()
+                    if self._runtime is not None:
+                        host, port = self._runtime.sam_host, self._runtime.sam_port
+                    else:
+                        host, port = sam_address
+                    await self._emit_watch_event(
+                        on_event,
+                        f"Built-in i2pd restarted (SAM {host}:{port}).",
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    await self._emit_watch_event(
+                        on_event,
+                        f"Built-in i2pd restart failed ({attempt}/{max_restarts}): {exc}",
+                    )
+        except asyncio.CancelledError:
+            return
+
+    async def _cancel_watchdog(self) -> None:
+        self._watch_stop = True
+        task = self._watch_task
+        self._watch_task = None
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     def diagnose(self, *, network_ready: bool, warming_seconds: float = 0.0) -> Optional[RouterIssue]:
         """User-facing advice for the current router state, or ``None``."""
@@ -1278,6 +1425,10 @@ class BundledI2pdManager:
         return (rt.sam_host, rt.sam_port)
 
     async def stop(self) -> None:
+        await self._cancel_watchdog()
+        await self._stop_process()
+
+    async def _stop_process(self) -> None:
         proc = self._proc
         self._proc = None
         runtime = self._runtime

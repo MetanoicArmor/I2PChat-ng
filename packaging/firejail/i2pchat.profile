@@ -1,15 +1,14 @@
-# Firejail profile for I2PChat (PyQt6 GUI)
+# Firejail profile for WISP (PyQt6 GUI)
 # Description: Peer-to-peer chat client for the I2P network (GUI)
 # This file is overwritten after every install/update
 #
 # Covers:
 #   - .deb / AUR:  /usr/bin/i2pchat            (python entry point or symlink)
-#   - AppImage:    /opt/i2pchat/I2PChat.AppImage  (symlinked as /usr/bin/i2pchat)
+#   - AppImage:    /opt/i2pchat/WISP.AppImage  (symlinked as /usr/bin/i2pchat)
 #
 # Network model (informational; firejail has no per-port filter without a
 # private netns, so ports are documented here, not enforced):
-#   - SAM bridge (system router): 127.0.0.1:7656
-#   - SAM bridge (bundled i2pd):  127.0.0.1:17656
+#   - SAM bridge (WISP default, bundled or explicit external): 127.0.0.1:7656
 #   - bundled i2pd HTTP/SOCKS proxy: 127.0.0.1:14444 / 127.0.0.1:14447
 #   - bundled i2pd web console:      127.0.0.1:17070
 #   - bundled i2pd outbound/inbound I2P transport traffic (internet)
@@ -19,9 +18,12 @@ include i2pchat.local
 # Persistent global definitions
 include globals.local
 
-# i2pchat data lives in ~/.i2pchat (profiles, downloads, images, router prefs,
-# bundled i2pd datadir).
-noblacklist ${HOME}/.i2pchat
+# WISP data lives in ~/.wisp (profiles, downloads, images, router prefs,
+# bundled i2pd datadir). For one-time migration from a pre-WISP install, add
+# `whitelist ${HOME}/.i2pchat` to i2pchat.local before the first launch.
+noblacklist ${HOME}/.wisp
+# Legacy pre-WISP data (migration only; keep hidden unless whitelisted above).
+#noblacklist ${HOME}/.i2pchat
 # Optional: local BlindBox server example (Help -> BlindBox).
 #noblacklist ${HOME}/.i2pchat-blindbox
 # Optional: custom download dirs configured in the UI.
@@ -39,8 +41,10 @@ include disable-programs.inc
 include disable-xdg.inc
 
 # Persistent data (whitelisted, everything else in $HOME is hidden).
-mkdir ${HOME}/.i2pchat
-whitelist ${HOME}/.i2pchat
+mkdir ${HOME}/.wisp
+whitelist ${HOME}/.wisp
+# One-time legacy migration on first launch:
+#whitelist ${HOME}/.i2pchat
 
 # Qt / fonts / keyring file fallback (python-keyring when no Secret Service).
 whitelist ${HOME}/.config/fontconfig

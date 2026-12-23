@@ -1,6 +1,6 @@
 # Fedora (RPM / COPR)
 
-Пакет [`i2pchat.spec`](i2pchat.spec) собирает **RPM из официального** `I2PChat-linux-x86_64-v<версия>.zip` на GitHub Releases (внутри — AppImage), по той же схеме, что и `.deb` в [`../debian/`](../debian/README.md).
+Пакет [`i2pchat.spec`](i2pchat.spec) собирает **RPM из официального** `WISP-linux-x86_64-v<версия>.zip` на GitHub Releases (внутри — AppImage), по той же схеме, что и `.deb` в [`../debian/`](../debian/README.md).
 
 ## Почему COPR
 
@@ -14,7 +14,7 @@
 
 ## Перед сборкой (вручную / COPR)
 
-1. Опубликован тег **`v%{version}`** и на релизе есть **`I2PChat-linux-x86_64-v%{version}.zip`** и ветка/tag **`v%{version}`** с файлом **`icon.png`** (как в upstream).
+1. Опубликован тег **`v%{version}`** и на релизе есть **`WISP-linux-x86_64-v%{version}.zip`** и ветка/tag **`v%{version}`** с файлом **`icon.png`** (как в upstream).
 2. В `i2pchat.spec` обновите директивы **`Version:`** (и при пересборке того же tarball — увеличьте **`Release:`** и допишите запись в **`%changelog`**). Скрипт `build-rpm-from-release.sh` при CI **копирует** spec и подставляет версию из тега, файл в репозитории можно держать синхронным с последним релизом для удобства COPR.
 
 ## Локальная проверка (Docker с Fedora, с любой хост-ОС)
@@ -50,7 +50,7 @@ rpmbuild -ba ~/rpmbuild/SPECS/i2pchat.spec
 2. Создайте проект, например `youruser/i2pchat`.
 3. Варианты:
    - **Upload SRPM:** соберите SRPM как выше, затем `copr-cli build youruser/i2pchat ~/rpmbuild/SRPMS/i2pchat-*.src.rpm`.
-   - **SCM:** укажите Git URL репозитория I2PChat, ветку/тег и путь к spec: `packaging/fedora/i2pchat.spec` (в веб-интерфейсе COPR: *Package source* → git).
+   - **SCM:** укажите Git URL репозитория WISP (`papanya02/wisp`), ветку/тег и путь к spec: `packaging/fedora/i2pchat.spec` (в веб-интерфейсе COPR: *Package source* → git).
 
 После успешной сборки пользователи:
 

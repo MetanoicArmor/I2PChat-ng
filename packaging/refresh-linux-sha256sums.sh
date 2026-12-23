@@ -27,12 +27,12 @@ if [[ -z "$VER" ]]; then
   exit 1
 fi
 
-REPO="${I2PCHAT_RELEASE_REPO:-MetanoicArmor/I2PChat}"
+REPO="${I2PCHAT_RELEASE_REPO:-papanya02/wisp}"
 BASE="https://github.com/${REPO}/releases/download/v${VER}"
-ZIP_GUI="I2PChat-linux-x86_64-v${VER}.zip"
-ZIP_TUI="I2PChat-linux-x86_64-tui-v${VER}.zip"
-ZIP_GUI_AARCH64="I2PChat-linux-aarch64-v${VER}.zip"
-ZIP_TUI_AARCH64="I2PChat-linux-aarch64-tui-v${VER}.zip"
+ZIP_GUI="WISP-linux-x86_64-v${VER}.zip"
+ZIP_TUI="WISP-linux-x86_64-tui-v${VER}.zip"
+ZIP_GUI_AARCH64="WISP-linux-aarch64-v${VER}.zip"
+ZIP_TUI_AARCH64="WISP-linux-aarch64-tui-v${VER}.zip"
 OUT="${ROOT}/dist/SHA256SUMS"
 OUT_AARCH64="${ROOT}/dist/SHA256SUMS.linux-aarch64"
 

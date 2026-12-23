@@ -31,13 +31,36 @@ class RouterSettingsTests(unittest.TestCase):
                 self.assertEqual(loaded.bundled_sam_port, 17657)
                 self.assertEqual(loaded.bundled_http_proxy_port, 14445)
 
-    def test_load_missing_prefs_defaults_to_system(self) -> None:
+    def test_load_missing_prefs_defaults_to_bundled_router(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             with mock.patch("i2pchat.router.settings.get_profiles_dir", return_value=td):
                 loaded = load_router_settings()
-                self.assertEqual(loaded.backend, "system")
-                self.assertFalse(loaded.bundled_auto_start)
+                self.assertEqual(loaded.backend, "bundled")
+                self.assertTrue(loaded.bundled_auto_start)
+                self.assertEqual(loaded.bundled_sam_port, 7656)
+                self.assertEqual(loaded.system_sam_host, "127.0.0.1")
+                self.assertEqual(loaded.system_sam_port, 7656)
+                self.assertEqual(loaded.system_sam_timeout, 45.0)
                 self.assertEqual(loaded.tunnel_length, 4)
+
+    def test_system_sam_timeout_roundtrip_and_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch("i2pchat.router.settings.get_profiles_dir", return_value=td):
+                with mock.patch("i2pchat.router.settings.bundled_i2pd_allowed", return_value=True):
+                    save_router_settings(RouterSettings(system_sam_timeout=12.5))
+                    self.assertEqual(load_router_settings().system_sam_timeout, 12.5)
+                    for raw, expected in (
+                        ("30", 30.0),
+                        (0.5, 45.0),
+                        (301, 45.0),
+                        ("x", 45.0),
+                        (None, 45.0),
+                    ):
+                        with open(router_settings_path(), "w", encoding="utf-8") as f:
+                            json.dump({"system_sam_timeout": raw}, f)
+                        self.assertEqual(
+                            load_router_settings().system_sam_timeout, expected, raw
+                        )
 
     def test_tunnel_length_roundtrip_and_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -138,7 +161,7 @@ class RouterSettingsTests(unittest.TestCase):
                         f,
                     )
                 loaded = load_router_settings()
-                self.assertEqual(loaded.backend, "system")
+                self.assertEqual(loaded.backend, "bundled")
                 self.assertEqual(loaded.bundled_sam_host, "127.0.0.1")
 
     def test_non_loopback_system_sam_host_requires_opt_in(self) -> None:

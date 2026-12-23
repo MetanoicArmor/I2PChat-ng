@@ -18,8 +18,8 @@ jobs:
           mkdir -p site
           touch site/.nojekyll
           printf '%s\n' \
-            '<!DOCTYPE html><html><head><meta charset="utf-8"><title>I2PChat apt</title></head>' \
-            '<body><p>I2PChat apt mirror — content is deployed by GitHub Actions ' \
+            '<!DOCTYPE html><html><head><meta charset="utf-8"><title>WISP apt</title></head>' \
+            '<body><p>WISP apt mirror — content is deployed by GitHub Actions ' \
             '(<code>Publish apt mirror</code> or <code>Release Linux packages</code>).</p>' \
             '<p>See <a href="https://github.com/${{ github.repository }}/blob/main/packaging/apt/README.md">packaging/apt/README.md</a>.</p></body></html>' \
             > site/index.html

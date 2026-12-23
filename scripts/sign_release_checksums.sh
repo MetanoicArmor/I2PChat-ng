@@ -6,7 +6,7 @@
 # Usage: scripts/sign_release_checksums.sh vX.Y.Z
 #
 # Environment:
-#   I2PCHAT_GH_REPO           owner/repo (default MetanoicArmor/I2PChat-ng)
+#   I2PCHAT_GH_REPO           owner/repo (default papanya02/wisp)
 #   GH_TOKEN                  for gh
 #   RELEASE_GPG_PRIVATE_KEY   armored secret key (preferred for CI)
 #   RELEASE_GPG_PASSPHRASE    optional passphrase for that key
@@ -21,7 +21,7 @@
 # I2PCHAT_REQUIRE_GPG=1.
 set -euo pipefail
 
-REPO="${I2PCHAT_GH_REPO:-MetanoicArmor/I2PChat-ng}"
+REPO="${I2PCHAT_GH_REPO:-papanya02/wisp}"
 # Published release-signing fingerprint (docs/BUILD.md, MANUAL_*, release notes).
 EXPECTED_FPR="${I2PCHAT_RELEASE_GPG_FPR:-2BA0C56D8240077F9773248A2C05CFB3F6DFDF99}"
 REQUIRE_GPG="${I2PCHAT_REQUIRE_GPG:-0}"

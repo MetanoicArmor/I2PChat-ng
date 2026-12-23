@@ -18,9 +18,9 @@ function Invoke-NativeChecked {
     }
 }
 
-function Stop-I2PChatProcessesLockingDist {
-    # Запущенный dist\I2PChat\*.exe держит _sodium.pyd - Remove-Item падает с PermissionDenied.
-    foreach ($procName in @("I2PChat", "I2PChat-tui")) {
+function Stop-WISPProcessesLockingDist {
+    # Запущенный dist\WISP\*.exe держит _sodium.pyd - Remove-Item падает с PermissionDenied.
+    foreach ($procName in @("WISP", "WISP-tui")) {
         Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object {
             Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
         }
@@ -28,7 +28,7 @@ function Stop-I2PChatProcessesLockingDist {
     Start-Sleep -Milliseconds 500
 }
 
-function Get-I2PChatGpgExecutable {
+function Get-WISPGpgExecutable {
     if ($env:I2PCHAT_GPG_EXE) {
         if (Test-Path -LiteralPath $env:I2PCHAT_GPG_EXE) {
             return (Resolve-Path -LiteralPath $env:I2PCHAT_GPG_EXE).Path
@@ -225,19 +225,22 @@ Invoke-NativeChecked $PythonExe @("-m", "compileall", "i2pchat", "scripts", "mak
 Write-Host "==> Building bundled libopus"
 Invoke-NativeChecked $PythonExe @("scripts/stage_bundled_opus.py")
 
-Write-Host "==> Build GUI I2PChat.exe using spec file"
-Stop-I2PChatProcessesLockingDist
-Remove-PathWithRetry -Path "dist\I2PChat"
-Remove-PathWithRetry -Path "build\I2PChat"
-Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "I2PChat.spec")
+Write-Host "==> Build GUI WISP.exe using spec file"
+Stop-WISPProcessesLockingDist
+Remove-PathWithRetry -Path "dist\WISP"
+Remove-PathWithRetry -Path "build\WISP"
+Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "WISP.spec")
 
 if ($env:I2PCHAT_OMIT_BUNDLED_I2PD -ne "1") {
     if (Test-Path "vendor\i2pd\windows-x64\i2pd.exe") {
-        $BundledRouterDir = "dist\I2PChat\vendor\i2pd\windows-x64"
+        $BundledRouterDir = "dist\WISP\vendor\i2pd\windows-x64"
         New-Item -ItemType Directory -Force -Path $BundledRouterDir | Out-Null
         Copy-Item "vendor\i2pd\windows-x64\i2pd.exe" "$BundledRouterDir\i2pd.exe"
         Get-ChildItem "vendor\i2pd\windows-x64\*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName $BundledRouterDir
+        }
+        if (Test-Path "vendor\i2pd\i2pd.sha256") {
+            Copy-Item "vendor\i2pd\i2pd.sha256" (Join-Path (Split-Path -Parent $BundledRouterDir) "i2pd.sha256") -Force
         }
     }
     else {
@@ -245,28 +248,28 @@ if ($env:I2PCHAT_OMIT_BUNDLED_I2PD -ne "1") {
     }
 }
 
-Write-Host "==> Build slim TUI-only bundle (I2PChat-tui.spec, no PyQt6)"
-Stop-I2PChatProcessesLockingDist
-Remove-PathWithRetry -Path "dist\I2PChat-tui"
-Remove-PathWithRetry -Path "build\I2PChat-tui"
-Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "I2PChat-tui.spec")
+Write-Host "==> Build slim TUI-only bundle (WISP-tui.spec, no PyQt6)"
+Stop-WISPProcessesLockingDist
+Remove-PathWithRetry -Path "dist\WISP-tui"
+Remove-PathWithRetry -Path "build\WISP-tui"
+Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "WISP-tui.spec")
 
 Write-Host ""
 Write-Host "Done."
-Write-Host "GUI binary: dist\\I2PChat\\I2PChat.exe"
-Write-Host "TUI binary (console): dist\\I2PChat\\I2PChat-tui.exe"
+Write-Host "GUI binary: dist\\WISP\\WISP.exe"
+Write-Host "TUI binary (console): dist\\WISP\\WISP-tui.exe"
 Write-Host "Security profile: signed handshake + TOFU (release $ReleaseVersion)"
 
-$ZipFile = "dist\\I2PChat-windows-x64-v$ReleaseVersion.zip"
+$ZipFile = "dist\\WISP-windows-x64-v$ReleaseVersion.zip"
 if (Test-Path $ZipFile) {
     Remove-Item -Force $ZipFile
 }
-$ZipStage = "dist\\I2PChat-windows-x64-v$ReleaseVersion"
+$ZipStage = "dist\\WISP-windows-x64-v$ReleaseVersion"
 if (Test-Path $ZipStage) {
     Remove-Item -Recurse -Force $ZipStage
 }
 New-Item -ItemType Directory -Path $ZipStage | Out-Null
-Copy-Item -Recurse "dist\\I2PChat" "$ZipStage\\I2PChat"
+Copy-Item -Recurse "dist\\WISP" "$ZipStage\\WISP"
 if (Test-Path $BlindboxInstallSrc) {
     Copy-Item $BlindboxInstallSrc "$ZipStage\\install.sh"
 }
@@ -274,20 +277,20 @@ Compress-Archive -Path "$ZipStage\\*" -DestinationPath $ZipFile -CompressionLeve
 Remove-Item -Recurse -Force $ZipStage
 Write-Host "Packed: $ZipFile"
 
-# TUI-only zip: same layout (I2PChat/...) but without GUI exe - for winget/Homebrew-style -tui packages.
-$TuiZipFile = "dist\\I2PChat-windows-tui-x64-v$ReleaseVersion.zip"
+# TUI-only zip: same layout (WISP/...) but without GUI exe - for winget/Homebrew-style -tui packages.
+$TuiZipFile = "dist\\WISP-windows-tui-x64-v$ReleaseVersion.zip"
 if (Test-Path $TuiZipFile) {
     Remove-Item -Force $TuiZipFile
 }
-$TuiStage = "dist\\I2PChat-windows-tui-x64-v$ReleaseVersion"
+$TuiStage = "dist\\WISP-windows-tui-x64-v$ReleaseVersion"
 if (Test-Path $TuiStage) {
     Remove-Item -Recurse -Force $TuiStage
 }
-New-Item -ItemType Directory -Path "$TuiStage\\I2PChat" | Out-Null
-Copy-Item "dist\\I2PChat-tui\\I2PChat-tui.exe" "$TuiStage\\I2PChat\\"
-Copy-Item -Recurse "dist\\I2PChat-tui\\_internal" "$TuiStage\\I2PChat\\_internal"
-if (Test-Path "dist\\I2PChat-tui\\vendor") {
-    Copy-Item -Recurse "dist\\I2PChat-tui\\vendor" "$TuiStage\\I2PChat\\vendor"
+New-Item -ItemType Directory -Path "$TuiStage\\WISP" | Out-Null
+Copy-Item "dist\\WISP-tui\\WISP-tui.exe" "$TuiStage\\WISP\\"
+Copy-Item -Recurse "dist\\WISP-tui\\_internal" "$TuiStage\\WISP\\_internal"
+if (Test-Path "dist\\WISP-tui\\vendor") {
+    Copy-Item -Recurse "dist\\WISP-tui\\vendor" "$TuiStage\\WISP\\vendor"
 }
 if (Test-Path $BlindboxInstallSrc) {
     Copy-Item $BlindboxInstallSrc "$TuiStage\\install.sh"
@@ -299,30 +302,30 @@ Write-Host "Packed (TUI only): $TuiZipFile"
 # Second pass: PyInstaller without embedded i2pd - zips for winget / Microsoft validation (no Riskware.I2PD.A).
 Write-Host ""
 Write-Host '==> Rebuild for winget (I2PCHAT_OMIT_BUNDLED_I2PD=1, no embedded i2pd)'
-Stop-I2PChatProcessesLockingDist
-Remove-PathWithRetry -Path "dist\I2PChat"
-Remove-PathWithRetry -Path "dist\I2PChat-tui"
-Remove-PathWithRetry -Path "build\I2PChat"
-Remove-PathWithRetry -Path "build\I2PChat-tui"
+Stop-WISPProcessesLockingDist
+Remove-PathWithRetry -Path "dist\WISP"
+Remove-PathWithRetry -Path "dist\WISP-tui"
+Remove-PathWithRetry -Path "build\WISP"
+Remove-PathWithRetry -Path "build\WISP-tui"
 $env:I2PCHAT_OMIT_BUNDLED_I2PD = "1"
 try {
-    Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "I2PChat.spec")
-    Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "I2PChat-tui.spec")
+    Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "WISP.spec")
+    Invoke-NativeChecked $PythonExe @("-m", "PyInstaller", "--clean", "-y", "WISP-tui.spec")
 }
 finally {
     Remove-Item Env:\I2PCHAT_OMIT_BUNDLED_I2PD -ErrorAction SilentlyContinue
 }
 
-$WingetZipFile = "dist\\I2PChat-windows-x64-winget-v$ReleaseVersion.zip"
+$WingetZipFile = "dist\\WISP-windows-x64-winget-v$ReleaseVersion.zip"
 if (Test-Path $WingetZipFile) {
     Remove-Item -Force $WingetZipFile
 }
-$WingetStage = "dist\\I2PChat-windows-x64-winget-v$ReleaseVersion"
+$WingetStage = "dist\\WISP-windows-x64-winget-v$ReleaseVersion"
 if (Test-Path $WingetStage) {
     Remove-Item -Recurse -Force $WingetStage
 }
 New-Item -ItemType Directory -Path $WingetStage | Out-Null
-Copy-Item -Recurse "dist\\I2PChat" "$WingetStage\\I2PChat"
+Copy-Item -Recurse "dist\\WISP" "$WingetStage\\WISP"
 if (Test-Path $BlindboxInstallSrc) {
     Copy-Item $BlindboxInstallSrc "$WingetStage\\install.sh"
 }
@@ -330,19 +333,19 @@ Compress-Archive -Path "$WingetStage\\*" -DestinationPath $WingetZipFile -Compre
 Remove-Item -Recurse -Force $WingetStage
 Write-Host "Packed (winget GUI, no bundled i2pd): $WingetZipFile"
 
-$WingetTuiZipFile = "dist\\I2PChat-windows-tui-x64-winget-v$ReleaseVersion.zip"
+$WingetTuiZipFile = "dist\\WISP-windows-tui-x64-winget-v$ReleaseVersion.zip"
 if (Test-Path $WingetTuiZipFile) {
     Remove-Item -Force $WingetTuiZipFile
 }
-$WingetTuiStage = "dist\\I2PChat-windows-tui-x64-winget-v$ReleaseVersion"
+$WingetTuiStage = "dist\\WISP-windows-tui-x64-winget-v$ReleaseVersion"
 if (Test-Path $WingetTuiStage) {
     Remove-Item -Recurse -Force $WingetTuiStage
 }
-New-Item -ItemType Directory -Path "$WingetTuiStage\\I2PChat" | Out-Null
-Copy-Item "dist\\I2PChat-tui\\I2PChat-tui.exe" "$WingetTuiStage\\I2PChat\\"
-Copy-Item -Recurse "dist\\I2PChat-tui\\_internal" "$WingetTuiStage\\I2PChat\\_internal"
-if (Test-Path "dist\\I2PChat-tui\\vendor") {
-    Copy-Item -Recurse "dist\\I2PChat-tui\\vendor" "$WingetTuiStage\\I2PChat\\vendor"
+New-Item -ItemType Directory -Path "$WingetTuiStage\\WISP" | Out-Null
+Copy-Item "dist\\WISP-tui\\WISP-tui.exe" "$WingetTuiStage\\WISP\\"
+Copy-Item -Recurse "dist\\WISP-tui\\_internal" "$WingetTuiStage\\WISP\\_internal"
+if (Test-Path "dist\\WISP-tui\\vendor") {
+    Copy-Item -Recurse "dist\\WISP-tui\\vendor" "$WingetTuiStage\\WISP\\vendor"
 }
 if (Test-Path $BlindboxInstallSrc) {
     Copy-Item $BlindboxInstallSrc "$WingetTuiStage\\install.sh"
@@ -351,11 +354,11 @@ Compress-Archive -Path "$WingetTuiStage\\*" -DestinationPath $WingetTuiZipFile -
 Remove-Item -Recurse -Force $WingetTuiStage
 Write-Host "Packed (winget TUI, no bundled i2pd): $WingetTuiZipFile"
 
-# Winget pass leaves dist\I2PChat (and dist\I2PChat-tui) as PyInstaller output *without* embedded i2pd.
-# Release zip I2PChat-windows-x64-v* was already packed from the earlier full tree. Copy router from
-# repo vendor/ back beside the onedirs so local `dist\I2PChat\I2PChat.exe` works with bundled backend.
+# Winget pass leaves dist\WISP (and dist\WISP-tui) as PyInstaller output *without* embedded i2pd.
+# Release zip WISP-windows-x64-v* was already packed from the earlier full tree. Copy router from
+# repo vendor/ back beside the onedirs so local `dist\WISP\WISP.exe` works with bundled backend.
 if (Test-Path "vendor\i2pd\windows-x64\i2pd.exe") {
-    foreach ($root in @("dist\I2PChat", "dist\I2PChat-tui")) {
+    foreach ($root in @("dist\WISP", "dist\WISP-tui")) {
         if (-not (Test-Path -LiteralPath $root)) {
             continue
         }
@@ -365,8 +368,11 @@ if (Test-Path "vendor\i2pd\windows-x64\i2pd.exe") {
         Get-ChildItem "vendor\i2pd\windows-x64\*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName $BundledRouterDir -Force
         }
+        if (Test-Path "vendor\i2pd\i2pd.sha256") {
+            Copy-Item "vendor\i2pd\i2pd.sha256" (Join-Path $root "vendor\i2pd\i2pd.sha256") -Force
+        }
     }
-    Write-Host "==> Restored bundled i2pd beside dist\I2PChat (and TUI onedir if present) for local runs"
+    Write-Host "==> Restored bundled i2pd beside dist\WISP (and TUI onedir if present) for local runs"
 }
 else {
     Write-Host '==> No vendor\i2pd\windows-x64\i2pd.exe - dist onedirs stay without embedded router (use system i2pd / full release zip)'
@@ -388,14 +394,14 @@ Set-Content -Path "SHA256SUMS" -Encoding utf8 -Value @(
 )
 Write-Host "Generated: SHA256SUMS (full + winget zips)"
 Write-Host ""
-Write-Host "==> winget manifest InstallerSha256 (paste into packaging/winget/*/MetanoicArmor.I2PChat*.installer.yaml)"
-Write-Host "  MetanoicArmor.I2PChat:     $sumWinget"
-Write-Host "  MetanoicArmor.I2PChat.TUI: $sumWingetTui"
+Write-Host "==> winget manifest InstallerSha256 (paste into packaging/winget/*/MetanoicArmor.WISP*.installer.yaml)"
+Write-Host "  MetanoicArmor.WISP:     $sumWinget"
+Write-Host "  MetanoicArmor.WISP.TUI: $sumWingetTui"
 
 if ($env:I2PCHAT_SKIP_GPG_SIGN -eq "1") {
     Write-Warning 'Skipping GPG detached signature (I2PCHAT_SKIP_GPG_SIGN=1)'
 }
-elseif (-not ($gpgExe = Get-I2PChatGpgExecutable)) {
+elseif (-not ($gpgExe = Get-WISPGpgExecutable)) {
     if ($env:I2PCHAT_REQUIRE_GPG -eq "1") {
         throw "gpg is required to create detached release signature (install GnuPG or set I2PCHAT_GPG_EXE to gpg.exe)"
     }

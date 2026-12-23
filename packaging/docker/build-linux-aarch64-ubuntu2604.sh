@@ -31,8 +31,8 @@ docker run --rm --platform linux/arm64 \
   ./build-linux.sh
 
 VER="$(tr -d '\r\n' < "${ROOT}/VERSION")"
-ZIP_GUI="${ROOT}/I2PChat-linux-aarch64-v${VER}.zip"
-ZIP_TUI="${ROOT}/I2PChat-linux-aarch64-tui-v${VER}.zip"
+ZIP_GUI="${ROOT}/WISP-linux-aarch64-v${VER}.zip"
+ZIP_TUI="${ROOT}/WISP-linux-aarch64-tui-v${VER}.zip"
 for f in "${ZIP_GUI}" "${ZIP_TUI}"; do
   if [[ ! -f "${f}" ]]; then
     echo "ERROR: after build both zips must exist, missing: ${f}" >&2

@@ -1172,7 +1172,7 @@ class ChatBridge(application: Application) : AndroidViewModel(application), Nati
             appendNotice(
                 "app.version",
                 NoticeUi.LEVEL_USER,
-                text = "I2PChat ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                text = "WISP ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             )
             _state.update { it.copy(samReady = true, routerIssue = null) }
             clearIncomingCache()

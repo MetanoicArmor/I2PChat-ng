@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 
 
-REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "MetanoicArmor/I2PChat")
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "papanya02/wisp")
 TOKEN = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
 
 if not TOKEN:
@@ -40,7 +40,7 @@ BASE_URL = f"https://api.github.com/repos/{REPOSITORY}"
 HEADERS = {
     "Authorization": f"Bearer {TOKEN}",
     "Accept": "application/vnd.github+json",
-    "User-Agent": "i2pchat-backlog-sync",
+    "User-Agent": "wisp-backlog-sync",
 }
 
 LABEL_COLORS = {

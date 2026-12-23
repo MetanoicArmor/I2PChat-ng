@@ -21,7 +21,7 @@ _PROD_INSTALL_NAME = "install_blindbox_daemon.sh"
 _PROD_PACKAGE_NAME = "package_blindbox_daemon.sh"
 _ONE_SHOT_INSTALL_NAME = "install.sh"
 _ONE_SHOT_INSTALL_RAW_URL = (
-    "https://raw.githubusercontent.com/MetanoicArmor/I2PChat/main/"
+    "https://raw.githubusercontent.com/papanya02/wisp/python/"
     "i2pchat/blindbox/daemon/install/install.sh"
 )
 
@@ -183,7 +183,7 @@ def get_local_blindbox_server_example_note() -> str:
         "It listens on <code>127.0.0.1:19444</code> and now enforces TTL + storage quotas "
         "even when you keep the replica public / tokenless; it also exposes "
         "<code>PING</code> / <code>STATUS</code> / <code>METRICS</code> for simple health checks. "
-        "<b>2)</b> i2pd: use the next tab, then in I2PChat add that tunnel&apos;s "
+        "<b>2)</b> i2pd: use the next tab, then in WISP add that tunnel&apos;s "
         "<code>*.b32.i2p:19444</code> under Blind Box diagnostics. "
         "<b>3)</b> Optional password: create <code>~/.i2pchat-blindbox/.env</code> as on the "
         "<code>.env</code> tab, and the same secret in Replica auth (Tab after the b32 address). "
@@ -209,7 +209,7 @@ def get_i2pd_blindbox_tunnel_example_note() -> str:
     return (
         "<b>Merge into <code>tunnels.conf</code>, restart i2pd.</b> "
         "I2P traffic hits <code>127.0.0.1:19444</code> where the Python server listens. "
-        "Use this tunnel&apos;s <code>*.b32.i2p:19444</code> in I2PChat (Blind Box diagnostics)."
+        "Use this tunnel&apos;s <code>*.b32.i2p:19444</code> in WISP (Blind Box diagnostics)."
     )
 
 
@@ -240,7 +240,7 @@ def get_systemd_blindbox_unit_example_source() -> str:
         "# Optional localhost HTTP status endpoint: set BLINDBOX_HTTP_STATUS=1 and curl http://127.0.0.1:19445/healthz\n"
         "\n"
         "[Unit]\n"
-        "Description=I2PChat Blind Box server\n"
+        "Description=WISP Blind Box server\n"
         "After=network.target\n"
         "\n"
         "[Service]\n"
@@ -307,7 +307,7 @@ def get_blindbox_dotenv_example_note() -> str:
         "<b>On the server, save this as <code>~/.i2pchat-blindbox/.env</code></b> "
         "(create the folder if needed, preferably <code>chmod 600</code>). "
         "The Python script reads it at startup. "
-        "I2PChat does not use this file — set the same secret under Blind Box diagnostics → "
+        "WISP does not use this file — set the same secret under Blind Box diagnostics → "
         "Replica auth for your <code>*.b32.i2p:19444</code> line (optional). "
         "Leaving the token empty is acceptable for a public I2P replica; keep it non-empty for raw TCP/loopback."
     )

@@ -91,7 +91,7 @@ jobs:
         with:
           name: android-apk
           path: |
-            dist/I2PChat-android-v*-release.apk
-            dist/I2PChat-android-v*-arm32-release.apk
+            dist/WISP-android-v*-release.apk
+            dist/WISP-android-v*-arm32-release.apk
             dist/*.sha256
           if-no-files-found: error

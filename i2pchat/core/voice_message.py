@@ -222,7 +222,7 @@ class OggOpusWriter:
         path: Path | str,
         *,
         settings: VoiceMessageSettings = VoiceMessageSettings(),
-        vendor: str = "I2PChat",
+        vendor: str = "WISP",
     ) -> None:
         self._settings = settings
         self._path = Path(path)

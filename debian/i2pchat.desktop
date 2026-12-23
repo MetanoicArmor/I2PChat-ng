@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=I2P Chat
-Comment=Secure chat over I2P
+Name=WISP
+Comment=Standalone privacy messenger on the I2P network
 Exec=i2pchat %u
-Icon=i2pchat
+Icon=wisp
 Terminal=false
 Categories=Network;Chat;

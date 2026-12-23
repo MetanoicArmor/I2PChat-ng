@@ -29,7 +29,7 @@ fi
 
 MODE="${1:-}"
 if [[ -z "${MODE}" ]]; then
-  say "${C_BOLD}I2PChat BlindBox daemon installer${C_RESET}"
+  say "${C_BOLD}WISP BlindBox daemon installer${C_RESET}"
   say
   say "Choose exactly one mode:"
   say "  public - replica token stays empty; best for a public I2P-only relay"
@@ -59,7 +59,7 @@ FAIL2BAN_JAIL="/etc/fail2ban/jail.d/i2pchat-blindbox.local"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DAEMON_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-REPO_URL="${I2PCHAT_BLINDBOX_REPO_URL:-https://github.com/MetanoicArmor/I2PChat/archive/refs/heads/main.tar.gz}"
+REPO_URL="${I2PCHAT_BLINDBOX_REPO_URL:-https://github.com/papanya02/wisp/archive/refs/heads/python.tar.gz}"
 TMP_ROOT=""
 
 cleanup() {
@@ -173,7 +173,7 @@ ok "Config written to ${CONF_DIR}/daemon.env"
 step "Writing systemd service"
 cat > "${SERVICE_FILE}" <<SERVICE
 [Unit]
-Description=I2PChat BlindBox daemon
+Description=WISP BlindBox daemon
 After=network-online.target
 Wants=network-online.target
 
@@ -217,7 +217,7 @@ systemctl enable --now i2pchat-blindbox.service
 ok "Daemon is enabled and started"
 
 echo
-say "${C_GREEN}${C_BOLD}=== I2PChat BlindBox daemon installed ===${C_RESET}"
+say "${C_GREEN}${C_BOLD}=== WISP BlindBox daemon installed ===${C_RESET}"
 say "Mode: ${MODE}"
 say "Service: i2pchat-blindbox.service"
 say "Config: ${CONF_DIR}/daemon.env"

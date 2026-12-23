@@ -69,7 +69,7 @@ def _codepoint_name(emoji: str, *, keep_fe0f: bool) -> str:
 
 
 def _download(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "I2PChat-vendor-twemoji"})
+    request = urllib.request.Request(url, headers={"User-Agent": "WISP-vendor-twemoji"})
     with urllib.request.urlopen(request, timeout=30) as response:
         data = response.read()
     if not data.startswith(b"\x89PNG"):

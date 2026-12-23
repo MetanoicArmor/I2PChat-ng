@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">I2PChat</string>
+    <string name="app_name">WISP</string>
     <string name="router_channel">I2P router</string>
     <string name="chat_channel">Chat session</string>
     <string name="messages_channel">Messages</string>
     <string name="trust_channel">Trusted contacts</string>
-    <string name="router_notification">I2PChat is connected to I2P. This uses battery while tunnels stay up.</string>
+    <string name="router_notification">WISP is connected to I2P. This uses battery while tunnels stay up.</string>
     <string name="chat_notification">Profile “%1$s” stays online to receive messages. Tap to open.</string>
 
     <!-- Common -->
@@ -99,7 +99,7 @@
     <string name="tab_settings">Settings</string>
 
     <!-- Chat list -->
-    <string name="title_with_profile">I2PChat @ %1$s</string>
+    <string name="title_with_profile">WISP @ %1$s</string>
     <string name="menu_new_chat">New chat</string>
     <string name="menu_new_group">New group</string>
     <string name="menu_switch_profile">Switch profile</string>
@@ -181,14 +181,14 @@
     <string name="save_retention">Save retention</string>
     <string name="foreground_note">I2P stays in a foreground service on this phone. That is required to keep tunnels alive; it uses battery.</string>
     <string name="background_access_title">Background work</string>
-    <string name="background_access_body">I2PChat needs a persistent notification and unrestricted battery use so the chat and router stay alive when you leave the app. Without this, minimizing often kills the session.</string>
+    <string name="background_access_body">WISP needs a persistent notification and unrestricted battery use so the chat and router stay alive when you leave the app. Without this, minimizing often kills the session.</string>
     <string name="background_access_allow">Allow</string>
     <string name="background_access_later">Later</string>
     <string name="background_access_status">Background permission: %1$s</string>
     <string name="background_access_granted">granted</string>
     <string name="background_access_denied">not granted</string>
     <string name="background_access_enable">Enable background work</string>
-    <string name="background_access_hint">Turn on notifications and disable battery optimization for I2PChat. Open this again after changing system settings.</string>
+    <string name="background_access_hint">Turn on notifications and disable battery optimization for WISP. Open this again after changing system settings.</string>
     <string name="exit_app">Exit</string>
     <string name="exit_hint">Leave I2P running in the background, or quit and stop the router.</string>
     <string name="exit_background">Leave in background</string>

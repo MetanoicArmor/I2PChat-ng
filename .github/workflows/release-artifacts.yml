@@ -97,7 +97,7 @@ jobs:
       - name: Use python packaging when the tag tree has no TUI spec
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          if [ -f I2PChat-tui.spec ] && [ -f build-linux.sh ]; then
+          if [ -f WISP-tui.spec ] && [ -f build-linux.sh ]; then
             exit 0
           fi
           echo "Python packaging missing — fetching origin/python"
@@ -147,7 +147,7 @@ jobs:
       - name: Smoke-test TUI zip
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          export ZIP="I2PChat-linux-${{ matrix.arch }}-tui-v${VER}.zip"
+          export ZIP="WISP-linux-${{ matrix.arch }}-tui-v${VER}.zip"
           docker run --rm -v "$PWD:/ws:ro" -e "ZIP=$ZIP" ${{ matrix.smoke_image }} bash -ceu "
             apt-get update -qq
             apt-get install -y -qq unzip ca-certificates
@@ -178,8 +178,8 @@ jobs:
           VER="${{ steps.meta.outputs.ver }}"
           ARCH="${{ matrix.arch }}"
           SUMS="${{ matrix.sums }}"
-          ZIP_GUI="I2PChat-linux-${ARCH}-v${VER}.zip"
-          ZIP_TUI="I2PChat-linux-${ARCH}-tui-v${VER}.zip"
+          ZIP_GUI="WISP-linux-${ARCH}-v${VER}.zip"
+          ZIP_TUI="WISP-linux-${ARCH}-tui-v${VER}.zip"
           for f in "$ZIP_GUI" "$ZIP_TUI" SHA256SUMS; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing $f" >&2
@@ -212,7 +212,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
-            --title "I2PChat ${TAG}" \
+            --title "WISP ${TAG}" \
             --notes "Python desktop ${TAG}. Android APKs from the same workflow. Draft until asset verification." \
             --draft
 
@@ -281,7 +281,7 @@ jobs:
       - name: Use python packaging when the tag tree has no TUI spec
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          if [ -f I2PChat-tui.spec ] && [ -f build-macos.sh ]; then
+          if [ -f WISP-tui.spec ] && [ -f build-macos.sh ]; then
             exit 0
           fi
           git fetch --depth=1 origin python
@@ -355,8 +355,8 @@ jobs:
           VER="${{ steps.meta.outputs.ver }}"
           ARCH="${{ matrix.arch }}"
           SUMS="${{ matrix.sums }}"
-          ZIP_GUI="I2PChat-macOS-${ARCH}-v${VER}.zip"
-          ZIP_TUI="I2PChat-macOS-${ARCH}-tui-v${VER}.zip"
+          ZIP_GUI="WISP-macOS-${ARCH}-v${VER}.zip"
+          ZIP_TUI="WISP-macOS-${ARCH}-tui-v${VER}.zip"
           for f in "$ZIP_GUI" "$ZIP_TUI" SHA256SUMS; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing $f" >&2
@@ -386,7 +386,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
-            --title "I2PChat ${TAG}" \
+            --title "WISP ${TAG}" \
             --notes "Python desktop ${TAG}. Android APKs from the same workflow. Draft until asset verification." \
             --draft
 
@@ -482,10 +482,10 @@ jobs:
           VER="${{ steps.meta.outputs.ver }}"
           mkdir -p dist-upload
           for name in \
-            "I2PChat-windows-x64-v${VER}.zip" \
-            "I2PChat-windows-tui-x64-v${VER}.zip" \
-            "I2PChat-windows-x64-winget-v${VER}.zip" \
-            "I2PChat-windows-tui-x64-winget-v${VER}.zip"
+            "WISP-windows-x64-v${VER}.zip" \
+            "WISP-windows-tui-x64-v${VER}.zip" \
+            "WISP-windows-x64-winget-v${VER}.zip" \
+            "WISP-windows-tui-x64-winget-v${VER}.zip"
           do
             if [ ! -f "dist/${name}" ]; then
               echo "ERROR: missing dist/${name}" >&2
@@ -515,7 +515,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
-            --title "I2PChat ${TAG}" \
+            --title "WISP ${TAG}" \
             --notes "Python desktop ${TAG}. Android APKs from the same workflow. Draft until asset verification." \
             --draft
 
@@ -691,8 +691,8 @@ jobs:
       - name: Stage Android assets
         run: |
           VER="${{ steps.meta.outputs.ver }}"
-          SRC="dist/I2PChat-android-v${VER}-release.apk"
-          ARM32="dist/I2PChat-android-v${VER}-arm32-release.apk"
+          SRC="dist/WISP-android-v${VER}-release.apk"
+          ARM32="dist/WISP-android-v${VER}-arm32-release.apk"
           for f in "$SRC" "$ARM32"; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing $f" >&2
@@ -701,11 +701,11 @@ jobs:
             fi
           done
           mkdir -p dist-upload
-          cp "$SRC" "dist-upload/I2PChat-android-v${VER}.apk"
-          cp "$ARM32" "dist-upload/I2PChat-android-v${VER}-arm32-release.apk"
+          cp "$SRC" "dist-upload/WISP-android-v${VER}.apk"
+          cp "$ARM32" "dist-upload/WISP-android-v${VER}-arm32-release.apk"
           sha256sum \
-            "dist-upload/I2PChat-android-v${VER}.apk" \
-            "dist-upload/I2PChat-android-v${VER}-arm32-release.apk" \
+            "dist-upload/WISP-android-v${VER}.apk" \
+            "dist-upload/WISP-android-v${VER}-arm32-release.apk" \
             | awk '{print $1"  "$2}' | sed "s|dist-upload/||" > dist-upload/SHA256SUMS.android
 
       - name: Upload Android workflow artifacts
@@ -726,7 +726,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
-            --title "I2PChat ${TAG}" \
+            --title "WISP ${TAG}" \
             --notes "Python desktop ${TAG}. Android APKs from the same workflow. Draft until asset verification." \
             --draft
 

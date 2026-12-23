@@ -27,9 +27,9 @@ case "$DEB_ARCH" in
     ;;
 esac
 
-REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-MetanoicArmor/I2PChat}}"
+REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-papanya02/wisp}}"
 TAG_REF="v${VER}"
-ZIP_NAME="I2PChat-linux-${LINUX_ZIP_ARCH}-tui-v${VER}.zip"
+ZIP_NAME="WISP-linux-${LINUX_ZIP_ARCH}-tui-v${VER}.zip"
 ZIP_URL="https://github.com/${REPO}/releases/download/${TAG_REF}/${ZIP_NAME}"
 ICON_URL="https://github.com/${REPO}/raw/${TAG_REF}/icon.png"
 
@@ -90,18 +90,18 @@ mkdir -p "$PKG_ROOT/usr/share/pixmaps"
 
 cp -a "$WORKDIR/stage/i2pchat-tui" "$WORKDIR/stage/usr" "$PKG_ROOT/opt/i2pchat-tui/"
 chmod +x "$PKG_ROOT/opt/i2pchat-tui/i2pchat-tui" \
-  "$PKG_ROOT/opt/i2pchat-tui/usr/bin/I2PChat-tui"
+  "$PKG_ROOT/opt/i2pchat-tui/usr/bin/WISP-tui"
 
 ln -sf /opt/i2pchat-tui/i2pchat-tui "$PKG_ROOT/usr/bin/i2pchat-tui"
-cp "$WORKDIR/icon.png" "$PKG_ROOT/usr/share/pixmaps/i2pchat-tui.png"
+cp "$WORKDIR/icon.png" "$PKG_ROOT/usr/share/pixmaps/wisp-tui.png"
 
-cat > "$PKG_ROOT/usr/share/applications/i2pchat-tui.desktop" <<'EOF'
+cat > "$PKG_ROOT/usr/share/applications/wisp-tui.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=I2P Chat (TUI)
-Comment=I2PChat terminal UI
+Name=WISP (TUI)
+Comment=WISP terminal UI
 Exec=i2pchat-tui
-Icon=i2pchat-tui
+Icon=wisp-tui
 Terminal=true
 Categories=Network;Chat;
 EOF
@@ -115,10 +115,10 @@ Version: ${VER}-1
 Section: net
 Priority: optional
 Architecture: ${DEB_ARCH}
-Maintainer: MetanoicArmor <https://github.com/MetanoicArmor/I2PChat>
-Homepage: https://github.com/MetanoicArmor/I2PChat
+Maintainer: WISP contributors <https://github.com/papanya02/wisp>
+Homepage: https://github.com/papanya02/wisp
 Depends: zlib1g
-Description: I2PChat Textual terminal UI (official Linux TUI zip)
+Description: WISP Textual terminal UI (official Linux TUI zip)
  PyInstaller bundle from upstream GitHub releases; no PyQt6.
 Installed-Size: ${INSTALLED_KB}
 EOF

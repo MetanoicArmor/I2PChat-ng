@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: i2pchat
-Source: https://github.com/MetanoicArmor/I2PChat
-Upstream-Contact: https://github.com/MetanoicArmor/I2PChat/issues
+Upstream-Name: wisp
+Source: https://github.com/papanya02/wisp
+Upstream-Contact: https://github.com/papanya02/wisp/issues
 
 Files: *
 Copyright: 2024-2026 Vade and contributors
@@ -9,7 +9,7 @@ License: AGPL-3.0-or-later
 Comment: Application source, tests, and docs unless noted below. See root LICENSE.
 
 Files: debian/*
-Copyright: 2026 I2PChat Packaging Team
+Copyright: 2026 WISP Packaging Team
 License: AGPL-3.0-or-later
 Comment: Debian packaging only; same license as upstream unless a file states otherwise.
 

@@ -1,8 +1,8 @@
-# I2PChat Roadmap
+# WISP Roadmap
 
-**Repository version:** `1.3.0` (see [`VERSION`](../VERSION)).
+**Repository version:** `1.8.0` (see [`VERSION`](../VERSION)).
 
-The milestone sections below are the **original product plan** (0.6.x → `1.0.0`). That work has largely **shipped** across releases through **1.3.x**; see [`releases/README.md`](releases/README.md) for versioned notes. **`SessionManager`** (per-peer transport lifecycle) landed in **v1.2.6**. **Text groups** shipped in **v1.3.0** (see [RELEASE_1.3.0.md](releases/RELEASE_1.3.0.md)); code under `i2pchat/groups/`, `i2pchat/storage/group_store.py`; user-facing behavior is in [MANUAL_EN.md](MANUAL_EN.md) / [MANUAL_RU.md](MANUAL_RU.md).
+WISP continues the I2PChat-ng codebase and protocol; the roadmap below is retained from the upstream project. The milestone sections below are the **original product plan** (0.6.x → `1.0.0`). That work has largely **shipped** across releases through **1.3.x**; see [`releases/README.md`](releases/README.md) for versioned notes. **`SessionManager`** (per-peer transport lifecycle) landed in **v1.2.6**. **Text groups** shipped in **v1.3.0** (see [RELEASE_1.3.0.md](releases/RELEASE_1.3.0.md)); code under `i2pchat/groups/`, `i2pchat/storage/group_store.py`; user-facing behavior is in [MANUAL_EN.md](MANUAL_EN.md) / [MANUAL_RU.md](MANUAL_RU.md).
 
 ## Snapshot (1.2.x)
 

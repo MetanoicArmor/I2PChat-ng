@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Снятие стека при зависании GUI на Linux (план диагностики 1.1.0).
 # Использование:
-#   1) Запустить I2PChat, дождаться зависания.
+#   1) Запустить WISP, дождаться зависания.
 #   2) В другом терминале: scripts/diagnose_linux_gui_hang.sh <PID>
 # Или перед запуском приложения — проверки окружения из плана.
 
@@ -9,7 +9,7 @@ set -euo pipefail
 
 diag_pid="${1:-}"
 
-echo "=== I2PChat Linux hang — быстрые проверки окружения ==="
+echo "=== WISP Linux hang — быстрые проверки окружения ==="
 echo "PYTHON_KEYRING_BACKEND=${PYTHON_KEYRING_BACKEND:-<unset>}  (для теста: keyring.backends.fail.Keyring)"
 echo "QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-<unset>}  (для теста: xcb при проблемах Wayland)"
 echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-<unset>}"

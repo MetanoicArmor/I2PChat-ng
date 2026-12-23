@@ -79,7 +79,7 @@ jobs:
           REPO="${{ github.repository }}"
           TAG="${{ needs.meta.outputs.tag }}"
           VER="${{ needs.meta.outputs.ver }}"
-          WANT="I2PChat-linux-x86_64-v${VER}.zip"
+          WANT="WISP-linux-x86_64-v${VER}.zip"
           for i in $(seq 1 36); do
             if gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -Fxq "$WANT"; then
               echo "Asset present: $WANT"
@@ -99,7 +99,7 @@ jobs:
           REPO="${{ github.repository }}"
           TAG="${{ needs.meta.outputs.tag }}"
           VER="${{ needs.meta.outputs.ver }}"
-          WANT="I2PChat-linux-x86_64-tui-v${VER}.zip"
+          WANT="WISP-linux-x86_64-tui-v${VER}.zip"
           for i in $(seq 1 36); do
             if gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -Fxq "$WANT"; then
               echo "Asset present: $WANT"
@@ -222,7 +222,7 @@ jobs:
           REPO="${{ github.repository }}"
           TAG="${{ needs.meta.outputs.tag }}"
           VER="${{ needs.meta.outputs.ver }}"
-          WANT="I2PChat-linux-aarch64-v${VER}.zip"
+          WANT="WISP-linux-aarch64-v${VER}.zip"
           for i in $(seq 1 36); do
             if gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -Fxq "$WANT"; then
               echo "Asset present: $WANT"
@@ -242,7 +242,7 @@ jobs:
           REPO="${{ github.repository }}"
           TAG="${{ needs.meta.outputs.tag }}"
           VER="${{ needs.meta.outputs.ver }}"
-          WANT="I2PChat-linux-aarch64-tui-v${VER}.zip"
+          WANT="WISP-linux-aarch64-tui-v${VER}.zip"
           for i in $(seq 1 36); do
             if gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -Fxq "$WANT"; then
               echo "Asset present: $WANT"
@@ -291,7 +291,7 @@ jobs:
           REPO="${{ github.repository }}"
           TAG="${{ needs.meta.outputs.tag }}"
           VER="${{ needs.meta.outputs.ver }}"
-          WANT="I2PChat-linux-x86_64-v${VER}.zip"
+          WANT="WISP-linux-x86_64-v${VER}.zip"
           for i in $(seq 1 36); do
             if gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -Fxq "$WANT"; then
               echo "Asset present: $WANT"

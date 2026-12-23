@@ -343,10 +343,10 @@ class LocalServerExampleStringsTests(unittest.TestCase):
         self.assertIn("install.sh [public|token]", one_shot)
         self.assertIn("python3 -m i2pchat.blindbox.daemon", one_shot)
         curl_cmd = local_example.get_production_daemon_one_shot_install_curl_command()
-        self.assertIn("raw.githubusercontent.com/MetanoicArmor/I2PChat/main/", curl_cmd)
+        self.assertIn("raw.githubusercontent.com/papanya02/wisp/python/", curl_cmd)
         self.assertIn("sudo bash install.sh", curl_cmd)
         bundle_text = local_example.get_production_daemon_package_script_source()
-        self.assertIn("I2PChat-BlindBox-daemon-v", bundle_text)
+        self.assertIn("WISP-BlindBox-daemon-v", bundle_text)
         self.assertIn("install/install.sh", bundle_text)
         self.assertIn("blindbox_server_example.py", bundle_text)
 

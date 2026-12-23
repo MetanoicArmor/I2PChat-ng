@@ -1,6 +1,6 @@
 # Debian / Ubuntu (.deb)
 
-Кратко: **I2PChat** — оконный клиент (PyQt) и отдельно **тот же чат в терминале** (часто подписан как **TUI**, *terminal user interface* — без окон и без PyQt6).
+Кратко: **WISP** — оконный клиент (PyQt) и отдельно **тот же чат в терминале** (часто подписан как **TUI**, *terminal user interface* — без окон и без PyQt6).
 
 Попасть в официальные архивы Debian/Ubuntu без мейнтейнера в дистрибутиве нельзя. Варианты:
 
@@ -15,7 +15,7 @@
 
 ## Скачать `.deb` с релиза (основной способ сейчас)
 
-В **Assets** на [релизах](https://github.com/MetanoicArmor/I2PChat/releases): **`i2pchat_<версия>_{amd64|arm64}.deb`** (GUI), **`i2pchat-tui_<версия>_{amd64|arm64}.deb`** (терминал). Установка: `sudo apt install ./имя.deb`.
+В **Assets** на [релизах](https://github.com/papanya02/wisp/releases): **`i2pchat_<версия>_{amd64|arm64}.deb`** (GUI), **`i2pchat-tui_<версия>_{amd64|arm64}.deb`** (терминал). Установка: `sudo apt install ./имя.deb`.
 
 ---
 
@@ -29,11 +29,11 @@
 
 ## Сборка `.deb` локально (из официальных zip)
 
-Нужны `bash`, `curl`, `unzip`, **`dpkg-deb`**. Запуск из **корня** клона I2PChat (на macOS без Linux — `.deb` не собрать).
+Нужны `bash`, `curl`, `unzip`, **`dpkg-deb`**. Запуск из **корня** клона WISP (на macOS без Linux — `.deb` не собрать).
 
 | Пакет | Скрипт | Заметки |
 |--------|--------|---------|
-| GUI | [`build-deb-from-appimage.sh`](build-deb-from-appimage.sh) | Zip с **AppImage** внутри (релизный режим по умолчанию) или **portable** onedir (`I2PChat` + `_internal`). amd64 / arm64: `I2PCHAT_DEB_ARCH=arm64 …` |
+| GUI | [`build-deb-from-appimage.sh`](build-deb-from-appimage.sh) | Zip с **AppImage** внутри (релизный режим по умолчанию) или **portable** onedir (`WISP` + `_internal`). amd64 / arm64: `I2PCHAT_DEB_ARCH=arm64 …` |
 | Терминал (TUI) | [`build-tui-deb-from-release-zip.sh`](build-tui-deb-from-release-zip.sh) | Те же архитектуры |
 
 Версия — аргумент или первая строка **`VERSION`** в корне репо.
@@ -69,7 +69,7 @@ dpkg-deb -c ../i2pchat_*_all.deb | head -20          # .desktop, pixmaps
 
 **Дерево**
 
-- `git status` чистый (кроме осознанных untracked: не коммитить `I2PChat.AppImage`, локальные отчёты).
+- `git status` чистый (кроме осознанных untracked: не коммитить `WISP.AppImage`, локальные отчёты).
 - В source tree нет случайных build artifacts; в **`debian/`** не должно быть generated-файлов (`files`, `*.substvars`, `*.debhelper.log`, `debhelper-build-stamp`, каталоги `python3-i2pchat/` и т.д.) — они в **`.gitignore`**, после сборки удаляйте вручную или не добавляйте в коммит.
 
 **Версия**

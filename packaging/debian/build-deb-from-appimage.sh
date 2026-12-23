@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build a minimal .deb from the official Linux GUI release zip:
 #   - AppImage mode (default build-linux.sh): one *.AppImage inside the zip.
-#   - Portable onedir (I2PCHAT_LINUX_GUI_ZIP_MODE=portable, e.g. aarch64 Docker): I2PChat + _internal/ (+ optional I2PChat-tui, vendor/) at zip root.
-# Architecture: I2PCHAT_DEB_ARCH=amd64 (zip I2PChat-linux-x86_64-v*.zip) or arm64 (I2PChat-linux-aarch64-v*.zip).
+#   - Portable onedir (I2PCHAT_LINUX_GUI_ZIP_MODE=portable, e.g. aarch64 Docker): WISP + _internal/ (+ optional WISP-tui, vendor/) at zip root.
+# Architecture: I2PCHAT_DEB_ARCH=amd64 (zip WISP-linux-x86_64-v*.zip) or arm64 (WISP-linux-aarch64-v*.zip).
 # Usage: from repo root — ./packaging/debian/build-deb-from-appimage.sh [version]
 # Default version: first line of VERSION file in repo root.
 set -euo pipefail
@@ -31,9 +31,9 @@ case "$DEB_ARCH" in
 esac
 
 # CI sets GITHUB_REPOSITORY; local default matches upstream (override with I2PCHAT_RELEASE_REPO=owner/name).
-REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-MetanoicArmor/I2PChat}}"
+REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-papanya02/wisp}}"
 TAG_REF="v${VER}"
-ZIP_NAME="I2PChat-linux-${LINUX_ZIP_ARCH}-v${VER}.zip"
+ZIP_NAME="WISP-linux-${LINUX_ZIP_ARCH}-v${VER}.zip"
 ZIP_URL="https://github.com/${REPO}/releases/download/${TAG_REF}/${ZIP_NAME}"
 ICON_URL="https://github.com/${REPO}/raw/${TAG_REF}/icon.png"
 
@@ -80,7 +80,7 @@ echo "==> Extracting GUI zip"
 unzip -q "$WORKDIR/${ZIP_NAME}" -d "$WORKDIR/stage"
 STAGE="$WORKDIR/stage"
 
-APPIMAGE="${STAGE}/I2PChat-linux-${LINUX_ZIP_ARCH}-v${VER}.AppImage"
+APPIMAGE="${STAGE}/WISP-linux-${LINUX_ZIP_ARCH}-v${VER}.AppImage"
 if [[ ! -f "$APPIMAGE" ]]; then
   APPIMAGE="$(find "$STAGE" -maxdepth 1 -name '*.AppImage' -print -quit)"
 fi
@@ -88,17 +88,17 @@ fi
 PORT_ROOT=""
 if [[ -n "$APPIMAGE" && -f "$APPIMAGE" ]]; then
   BUNDLE_MODE="appimage"
-elif [[ -f "${STAGE}/I2PChat" ]]; then
+elif [[ -f "${STAGE}/WISP" ]]; then
   BUNDLE_MODE="portable"
   PORT_ROOT="$STAGE"
 else
   # Optional single top-level directory (re-packed zip)
   SUB="$(find "$STAGE" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | head -1)"
-  if [[ -n "$SUB" && -f "${SUB}/I2PChat" ]]; then
+  if [[ -n "$SUB" && -f "${SUB}/WISP" ]]; then
     BUNDLE_MODE="portable"
     PORT_ROOT="$SUB"
   else
-    echo "ERROR: zip must contain either a .AppImage or a portable onedir (I2PChat + _internal at zip root)" >&2
+    echo "ERROR: zip must contain either a .AppImage or a portable onedir (WISP + _internal at zip root)" >&2
     exit 1
   fi
 fi
@@ -110,30 +110,30 @@ mkdir -p "$PKG_ROOT/usr/bin"
 mkdir -p "$PKG_ROOT/usr/share/applications"
 mkdir -p "$PKG_ROOT/usr/share/pixmaps"
 
-cp "$WORKDIR/icon.png" "$PKG_ROOT/usr/share/pixmaps/i2pchat.png"
+cp "$WORKDIR/icon.png" "$PKG_ROOT/usr/share/pixmaps/wisp.png"
 
 if [[ "$BUNDLE_MODE" == "appimage" ]]; then
   chmod +x "$APPIMAGE"
-  cp "$APPIMAGE" "$PKG_ROOT/opt/i2pchat/I2PChat.AppImage"
-  ln -sf /opt/i2pchat/I2PChat.AppImage "$PKG_ROOT/usr/bin/i2pchat"
+  cp "$APPIMAGE" "$PKG_ROOT/opt/i2pchat/WISP.AppImage"
+  ln -sf /opt/i2pchat/WISP.AppImage "$PKG_ROOT/usr/bin/i2pchat"
   DESC_TAIL="Bundled AppImage from upstream GitHub releases; GUI chat over I2P (PyQt6)."
 else
   cp -a "${PORT_ROOT}/." "$PKG_ROOT/opt/i2pchat/"
-  chmod +x "$PKG_ROOT/opt/i2pchat/I2PChat"
-  if [[ -f "$PKG_ROOT/opt/i2pchat/I2PChat-tui" ]]; then
-    chmod +x "$PKG_ROOT/opt/i2pchat/I2PChat-tui"
+  chmod +x "$PKG_ROOT/opt/i2pchat/WISP"
+  if [[ -f "$PKG_ROOT/opt/i2pchat/WISP-tui" ]]; then
+    chmod +x "$PKG_ROOT/opt/i2pchat/WISP-tui"
   fi
-  ln -sf /opt/i2pchat/I2PChat "$PKG_ROOT/usr/bin/i2pchat"
+  ln -sf /opt/i2pchat/WISP "$PKG_ROOT/usr/bin/i2pchat"
   DESC_TAIL="Bundled PyInstaller onedir from upstream GitHub releases; GUI chat over I2P (PyQt6)."
 fi
 
-cat > "$PKG_ROOT/usr/share/applications/i2pchat.desktop" <<'EOF'
+cat > "$PKG_ROOT/usr/share/applications/wisp.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=I2P Chat
+Name=WISP
 Comment=Secure chat over I2P
 Exec=/usr/bin/i2pchat %u
-Icon=i2pchat
+Icon=wisp
 Terminal=false
 Categories=Network;Chat;
 EOF
@@ -147,8 +147,8 @@ Version: ${VER}-1
 Section: net
 Priority: optional
 Architecture: ${DEB_ARCH}
-Maintainer: MetanoicArmor <https://github.com/MetanoicArmor/I2PChat>
-Homepage: https://github.com/MetanoicArmor/I2PChat
+Maintainer: WISP contributors <https://github.com/papanya02/wisp>
+Homepage: https://github.com/papanya02/wisp
 Depends: zlib1g
 Description: Experimental peer-to-peer chat client for I2P
  ${DESC_TAIL}

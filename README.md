@@ -1,600 +1,158 @@
-<h1 align="center">Дисклеймер</h1>
-
 <p align="center">
-  <b>Отношение автора к анонимности.</b>
+  <img src="assets/wisp_logo.png" alt="WISP logo" width="220" />
 </p>
 
-<h2 align="center">Анонимность потворствует блядству, Человек должен отвечать за свой интерес, слова и поступки. Без сформированых понятий о порядочности и чести анонимность носит самый недушеполезный характер.</h2>
+<h1 align="center">WISP</h1>
 
 <p align="center">
-  <img src="docs/anonymity-disclaimer.gif" alt="Анонимность потворствует блядству, Человек должен отвечать за свой интерес, слова и поступки. Без сформированых понятий о порядочности и чести анонимность носит самый недушеполезный характер." width="920" />
-</p>
-
-<p align="center">
-  <img src="image.png" alt="I2PChat Logo" width="280" />
-</p>
-
-<h1 align="center">I2PChat</h1>
-
-<p align="center">
-  <a href="https://github.com/MetanoicArmor/I2PChat-ng/releases/latest"><img src="https://img.shields.io/github/v/release/MetanoicArmor/I2PChat-ng?label=release" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/MetanoicArmor/I2PChat-ng" alt="License"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12+-blue.svg" alt="Python"></a>
-  <a href="android/README.md"><img src="https://img.shields.io/badge/Android-APK-3DDC84.svg" alt="Android"></a>
-  <a href="https://i2pd.website"><img src="https://img.shields.io/badge/I2P-SAM%20API-purple.svg" alt="I2P"></a>
+  <b>A standalone, privacy-first messenger on the I2P network.</b><br>
+  WISP bundles and manages its own I2P router (<code>i2pd</code>), configures SAM automatically,
+  keeps a persistent I2P Destination, and lets you chat, share files, and use offline delivery
+  without a separate I2P setup.
 </p>
 
 <p align="center">
-  <b>Experimental peer‑to‑peer chat client for the <a href="https://i2pd.website">I2P</a> anonymity network.</b><br>
-  The development branch is <b><code>python</code></b>: desktop is a <b>PyQt6 GUI</b> and a <b>Textual TUI</b> on one async core. <b>Android</b> is Kotlin + Compose over <code>cpp/core</code> and speaks the same vNext protocol.<br>
-  Releases <b>1.5.0</b> and <b>1.5.1</b> shipped a C++ desktop from the <code>c++</code> branch. <b>1.5.2</b> returned to this Python desktop. <b>1.8.0</b> is the current release.<br>
-  Prebuilt releases usually ship a <b>bundled <code>i2pd</code></b>; you can switch to a system router in the app (see manuals).
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-blue.svg" alt="Python"></a>
+  <a href="docs/MANUAL_EN.md"><img src="https://img.shields.io/badge/manual-EN-blue.svg" alt="Manual"></a>
+  <a href="docs/MANUAL_RU.md"><img src="https://img.shields.io/badge/руководство-RU-red.svg" alt="Manual RU"></a>
 </p>
 
----
+WISP is a fork/rebrand of the Python desktop **I2PChat-ng** client. It preserves the shared
+protocol and core architecture (`I2PChatCore`, `i2pchat.sam`, BlindBox, vNext framing) so it
+remains compatible with existing I2PChat peers, profiles, backups, and Android clients. Internal
+Python package names, `I2PCHAT_*` environment variables, protocol markers, backup suffixes, and
+the keyring service name remain unchanged for compatibility; user-facing identity, app-data
+directories, icons, desktop integration, and release artifacts are WISP.
 
-### Language / Язык
+## Quick start
 
-[![English manual](https://img.shields.io/badge/📖%20Manual-EN-blue.svg)](docs/MANUAL_EN.md)
-[![Русский мануал](https://img.shields.io/badge/📖%20Мануал-RU-red.svg)](docs/MANUAL_RU.md)
-[![Roadmap EN](https://img.shields.io/badge/🗺️%20Roadmap-EN-teal.svg)](docs/ROADMAP.md)
-[![Roadmap RU](https://img.shields.io/badge/🗺️%20Roadmap-RU-red.svg)](docs/ROADMAP_RU.md)
-[![Issue Backlog EN](https://img.shields.io/badge/📝%20Issue%20Backlog-EN-blueviolet.svg)](docs/ISSUE_BACKLOG.md)
-[![Issue Backlog RU](https://img.shields.io/badge/📝%20Issue%20Backlog-RU-orange.svg)](docs/ISSUE_BACKLOG_RU.md)
+### Prebuilt packages
 
----
+Release builds are published on the WISP releases page. New artifacts use **WISP** names
+(`WISP-windows-x64-v<version>.zip`, `WISP-linux-<arch>-v<version>.zip`,
+`WISP-macOS-<arch>-v<version>.zip`, `WISP-android-v<version>.apk`). Legacy `I2PChat-*` names
+are still recognized by the updater for upgrades.
 
-### 📑 Table of contents
+See **[INSTALLATION.md](INSTALLATION.md)** for platform-specific unpack/install steps and
+checksum verification.
 
-- [✨ Features](#-features)
-- [🧠 Core architecture](#-core-architecture)
-- [🔌 Protocol overview](#-protocol-overview)
-- [📬 BlindBox in short](#-blindbox-in-short)
-- [📸 Screenshots](#-screenshots)
-- [🛠 Running from source](#-running-from-source)
-- [Cross‑platform builds](#cross-platform-builds)
-- [📄 License](#-license)
-- [☕ Developer Support](#-developer-support)
-- [🚀 Quick Start](#-quick-start) — downloads, package managers, **INSTALL.md**
+### From source
 
-### ✨ Features
-
-- **End‑to‑end communication over I2P SAM** (internal `i2pchat.sam` layer)
-- **E2E encryption** — handshake, key signing and verification
-- **TOFU** — peer key pinning on first contact
-- **Multi-peer profiles** — switch between **Saved peers** freely; incoming connections are accepted only from addresses present in the contact book (empty book ⇒ no inbound whitelist matches)
-- **PyQt6 GUI** with light and dark themes (macOS-style, consistent and predictable on all platforms)
-- **File transfer** and **image sending** (Send picture: PNG, JPEG, WebP) between peers
-- **Profiles (.dat)** — multiple profiles, load and import; each profile’s data lives under **`profiles/<name>/`** in the app data directory (if older **flat** `*.dat` files still sit in the data root, they are **migrated on startup** into that layout — see **§ profile paths** in [MANUAL_EN](docs/MANUAL_EN.md) / [MANUAL_RU](docs/MANUAL_RU.md))
-- **System notifications** — tray toasts for new messages
-- **Sound notifications** for incoming messages
-- **BlindBox (default-on for named profiles)** — offline message delivery
-- **Optional encrypted chat history** — per-peer local history (toggle **Chat history: ON/OFF** in the **⋯** menu); encrypted at rest with keys derived from your profile identity (see **§4.11** in [MANUAL_EN](docs/MANUAL_EN.md) / [MANUAL_RU](docs/MANUAL_RU.md))
-- **Contact book (Saved peers)** — left sidebar list backed by **`profiles/<name>/<name>.contacts.json`**: quick switch between saved `.b32.i2p` peers, optional display name/note, unread hints, resize/collapse, and a context menu (edit, trust details, remove). See **§3.1** in [MANUAL_EN](docs/MANUAL_EN.md) / [MANUAL_RU](docs/MANUAL_RU.md).
-- **Text groups** — multi-member conversations over the same vNext stream as 1:1 chat; offline delivery fans out per member via **pairwise** BlindBox (see the manuals for prerequisites and **§** on group BlindBox behavior)
-- **Terminal client (TUI)** — *terminal user interface*: full chat in a text shell (Textual, `i2pchat/gui/chat_python.py`); shipped as **`*-tui-*`** release zips and **`i2pchat-tui`** packages (Homebrew, apt, AUR), or **`python -m i2pchat.tui`** from source
-- **Android** — Kotlin + Jetpack Compose over [`cpp/core`](cpp/core); release APK and a 32-bit sideload APK (external SAM). Build with [`./build-android.sh`](build-android.sh) ([details](android/README.md))
-- Cross‑platform build scripts (Linux, macOS, Windows, Android)
-
-#### 📖 Manuals
-
-- **English manual**: [**docs/MANUAL_EN.md**](docs/MANUAL_EN.md)
-- **Русский мануал**: [**docs/MANUAL_RU.md**](docs/MANUAL_RU.md)
-
-### 🧠 Core architecture
-
-The runtime is built around one shared async engine — `I2PChatCore` — plus **`SessionManager`** (per-peer transport lifecycle and outbound policy since v1.2.6) and **parallel live streams** (`LivePeerSession` rows in **`_live_sessions[peer_id]`**), with **`GroupManager`** for text groups. Thin UI adapters sit on top; protocol / crypto / BlindBox below.
-
-**Toolchain:** Python dependencies are managed with **[uv](https://docs.astral.sh/uv/)** ([`pyproject.toml`](pyproject.toml), [`uv.lock`](uv.lock)). **I2P SAM** (router control connection, sessions, streams, naming lookups) is implemented in-tree as **`i2pchat.sam`** — not the PyPI **`i2plib`** package; the old vendored `i2plib` tree was removed.
-
-```mermaid
-flowchart TB
-    subgraph Entry["UI / entrypoints"]
-        run["python -m i2pchat.gui
-python -m i2pchat.tui
-i2pchat/run_gui.py"]
-        qt["PyQt6 GUI
-i2pchat/gui/main_qt.py
-ChatWindow + qasync event loop"]
-        tui["Textual TUI
-i2pchat/gui/chat_python.py"]
-        present["Presentation helpers
-i2pchat/presentation/*
-status / drafts / replies / unread / groups / notification policy"]
-        guiStore["GUI-side persistence
-chat_history.py
-contact_book.py
-group_store.py
-profile_backup.py"]
-        run --> qt
-        qt --> present
-        qt --> guiStore
-        tui -->|"commands + callbacks"| core
-        qt -->|"commands + callbacks"| core
-    end
-
-    subgraph CoreRuntime["Shared async core"]
-        core["i2pchat/core/i2p_chat_core.py
-I2PChatCore
-• profile/session bootstrap
-• accept/connect orchestration
-• _live_sessions[peer_id] → LivePeerSession
-• secure handshake + TOFU pinning
-• per-peer send/receive loops
-• ACK tracking + delivery telemetry
-• text / file / image + text groups
-• BlindBox root exchange
-• delegates transport lifecycle → SessionManager"]
-        sessionMgr["i2pchat/core/session_manager.py
-SessionManager
-per-peer transport state
-outbound policy · streams · reconnect"]
-        groupMgr["i2pchat/groups/manager.py
-GroupManager
-live + BlindBox fan-out"]
-        retry["Retry helpers
-send_retry_policy.py
-transfer_retry.py"]
-        core --> sessionMgr
-        core --> groupMgr
-        core --> retry
-    end
-
-    subgraph ProtocolSecurity["Protocol + security"]
-        codec["Framing codec
-protocol/protocol_codec.py
-vNext header / flags / msg_id / len"]
-        delivery["Delivery state model
-protocol/message_delivery.py
-sending / queued / delivered / failed"]
-        crypto["i2pchat/crypto.py
-X25519 + Ed25519
-HKDF
-SecretBox + HMAC"]
-    end
-
-    subgraph BlindBox["Offline delivery subsystem"]
-        bbclient["blindbox_client.py
-quorum PUT / GET
-SAM or direct TCP"]
-        bbkeys["blindbox_key_schedule.py
-lookup / blob / state keys"]
-        bbblob["blindbox_blob.py
-encrypted padded offline blob"]
-        bbstate["storage/blindbox_state.py
-send_index / recv window / consumed set"]
-        bblocal["blindbox_local_replica.py
-optional local BlindBox"]
-    end
-
-    subgraph Transport["Network / external boundary"]
-        samLayer["i2pchat.sam (internal)
-SESSION / STREAM / NAMING
-no PyPI i2plib"]
-        sam["I2P router
-SAM API"]
-        peer["Remote peers
-N concurrent SAM streams
-one secure session per peer id"]
-        boxes["BlindBox replicas
-I2P or loopback endpoints"]
-    end
-
-    subgraph ProfileState["Profile / local identity"]
-        profile["profiles/<name>/ per profile
-<name>.dat + keyring
-contacts.json Saved peers
-trust store
-signing seed"]
-    end
-
-    profile -->|"load / save identity,
-trust pins, contacts"| core
-    core -->|"encode / decode frames"| codec
-    core -->|"derive UI delivery semantics"| delivery
-    core -->|"handshake, encryption,
-MAC, replay checks"| crypto
-    core -->|"queue offline text,
-root rotation, polling"| bbclient
-    core -->|"derive per-message keys"| bbkeys
-    bbkeys --> bbblob
-    core -->|"persist offline counters
-and root metadata"| bbstate
-    core -.->|"optional local fallback"| bblocal
-    bbclient -->|"stores / fetches blobs"| bbblob
-    bbclient <-->|"SAM streams or TCP"| samLayer
-    samLayer <--> sam
-    sam <--> peer
-    bbclient <--> boxes
-    core -->|"status / message / file /
-delivery callbacks"| qt
-```
-
-Runtime in practice:
-
-1. **Startup**: `main_qt.py` runs **profile directory migration** when needed (flat `*.dat` in the data root → `profiles/<name>/`) before the profile picker, then creates `ChatWindow`; `start_core()` calls `I2PChatCore.init_session()`, which loads or creates the profile identity, opens the long-lived SAM session, warms up tunnels, and starts `accept_loop()` / `tunnel_watcher()`.
-2. **Transport lifecycle (`SessionManager`, since v1.2.6)**: per-peer transport state (connecting / handshaking / secure / stale / failed), outbound send policy (`LIVE_ONLY`, `PREFER_LIVE_FALLBACK_BLINDBOX`, `QUEUE_THEN_RETRY_LIVE`, `BLINDBOX_ONLY`), stream registry, reconnect metadata, and inflight ACK hooks live in **`SessionManager`**. Parallel **live** traffic is keyed by **`peer_id`** in **`_live_sessions`** (`LivePeerSession`: `conn`, crypto, ACK tables, receive loop). Legacy `self.conn` may still reflect the active UI peer; **routing and ACKs are peer-scoped**, not “single global connection”. Delivery telemetry and UI read this so **Send** vs **Send offline** stay correct after handshake.
-3. **Live chat path**: `connect_to_peer()` / `accept_loop()` opens or updates **one** I2P stream per **peer**; `I2PChatCore` runs the handshake, TOFU pinning, and subkeys, then encrypted vNext frames via `ProtocolCodec` + `crypto`. Multiple peers can be **connected at once** (bounded by `max_concurrent_live_sessions`); the UI **selection** (`current_peer_addr`) does not define which peer receives a send — the **target peer** for that operation does.
-4. **Text groups**: **`GroupManager`** sends group envelopes over the same vNext stream as 1:1 chat; offline text fans out **per member** via pairwise BlindBox. State: `i2pchat/storage/group_store.py` (see [MANUAL_EN](docs/MANUAL_EN.md) / [PROTOCOL](docs/PROTOCOL.md)).
-5. **Delivery tracking**: each outgoing text / file / image gets a `MSG_ID` and ACK context; `message_delivery.py` turns low-level outcomes into UI states (`sending`, `queued`, `delivered`, `failed`).
-6. **Offline path (BlindBox)**: when no live secure session is available, `send_text()` can route through BlindBox — derive deterministic lookup/blob keys, encrypt a padded blob, PUT it to one or more BlindBox replicas, and later poll / decrypt GET results back into the chat stream.
-7. **UI responsibility split**: `I2PChatCore` stays UI-agnostic and emits callbacks only; the Qt layer renders chat, status and notifications, while GUI-side storage modules persist chat history, contacts, group state, drafts and backup/export data.
-
-### 🔌 Protocol overview
-
-Traffic is a **byte stream** over **I2P SAM** (one TCP session to the router). Application data is split into **vNext binary frames**:
-
-```
-┌─────────── vNext frame ────────────────────────────────────────┐
-│ MAGIC (4) │ VER (1) │ TYPE (1) │ FLAGS (1) │ MSG_ID (8) │ LEN (4) │ PAYLOAD (LEN bytes) │
-└──────────────────────────────────────────────────────────────────┘
-```
-
-- **Handshake** uses **plain** frame bodies (UTF‑8 text: identities, `INIT` / replies, signatures).
-- After the secure handshake, payloads are **encrypted** (`FLAGS` marks it): each body is **sequence (8 B) + ciphertext + MAC** (NaCl SecretBox + HMAC over metadata).
-- **Message IDs** and **sequence numbers** tie frames to ordering and replay protection; see also [padding](#protocol-metadata-and-padding-profile) below.
-
-For a developer-oriented specification with framing, handshake, ACK, transfer,
-BlindBox, and code-map sections, see [**docs/PROTOCOL.md**](docs/PROTOCOL.md).
-
-Runtime layout summary: [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md). Release scripts, signing, checksums, NixOS, BlindBox daemon notes: [**docs/BUILD.md**](docs/BUILD.md).
-
-### 📬 BlindBox
-
-BlindBox is your “send now, deliver later” mode for text messages.
-
-Why users like it:
-
-- You can message people even when they are temporarily offline.
-- Delivery happens automatically when they come back online.
-- The chat stays clean and readable: only real messages, no technical noise.
-- Works naturally with normal live chat — no extra routine in daily use.
-
-Simple flow:
-
-1. If the peer is online, the message is delivered live.
-2. If the peer is offline, the app keeps it in the offline queue.
-3. When the peer returns, the message appears automatically.
-
-Practical notes:
-
-- For named profiles BlindBox is enabled by default.
-- For the transient profile `random_address` (CLI alias `default`) BlindBox is off.
-- Disable explicitly with `I2PCHAT_BLINDBOX_ENABLED=0`.
-- Deployments can set Blind Box endpoints via env (`I2PCHAT_BLINDBOX_REPLICAS`, `I2PCHAT_BLINDBOX_DEFAULT_REPLICAS`, or `I2PCHAT_BLINDBOX_DEFAULT_REPLICAS_FILE`). Built-in release defaults and further options → manuals / release notes above.
-
-### 📸 Screenshots
-
-<p align="center">
-  <img src="screenshots/1.png" alt="I2PChat desktop chat with voice notes" width="900" /><br>
-  <img src="screenshots/2.png" alt="I2PChat desktop Status: ready to chat, tunnels, BlindBox, events" width="900" /><br>
-  <img src="screenshots/3.png" alt="I2PChat video call" width="900" /><br>
-  <img src="screenshots/4.png" alt="I2PChat TUI" width="900" /><br>
-  <img src="screenshots/5.png" alt="I2PChat Android chat with voice notes" width="280" />&nbsp;<img src="screenshots/6.png" alt="I2PChat Android Settings: address, theme, palette" width="280" />
-</p>
-
-Desktop chat, Status, and a video call; the Textual TUI; Android chat and Settings. The same shots sit next to those sections in [**MANUAL_EN.md**](docs/MANUAL_EN.md) / [**MANUAL_RU.md**](docs/MANUAL_RU.md).
-
-### 🛠 Running from source
-
-Requirements:
-
-- **[uv](https://docs.astral.sh/uv/getting-started/installation/)** — install once (e.g. `brew install uv`, or the `curl` / PowerShell one-liner from the uv docs).
-- Python **3.12+** (matches CI); **3.14+** is recommended for parity with release build images.
-- one of:
-  - a **system** [i2pd](https://i2pd.website) router with **SAM** enabled (default port `7656`), or
-  - a **bundled** `i2pd` binary shipped with your build/package
-
-Dependencies and versions are locked in **`uv.lock`**; declared in **`pyproject.toml`**. After changing dependencies, run **`uv lock`** and commit the updated lockfile.
-
-Quick run commands (from repo root). **uv** keeps the project environment in **`.venv`** (default); the commands below are enough.
-
-<img src="docs/icons/icons8-debian-48.png" alt="Debian" width="28" height="28" align="middle" /> <img src="docs/icons/icons8-ubuntu-48.png" alt="Ubuntu" width="28" height="28" align="middle" /> Linux (Debian/Ubuntu) — system packages you may need:
+Requirements: **Python 3.12+** (3.14 recommended for release builds), **[uv](https://docs.astral.sh/uv/)**.
 
 ```bash
-# Python 3.14 (if missing)
-sudo apt install python3.14 python3.14-venv
-
-# PyQt6 6.5+ on X11: without this, Qt may fail to load the "xcb" platform plugin
-# (error: xcb-cursor0 / libxcb-cursor0 is needed)
-sudo apt install libxcb-cursor0
+uv sync --frozen
+uv run python -m i2pchat.gui     # PyQt6 desktop GUI
+uv run python -m i2pchat.tui     # Textual TUI (terminal)
 ```
 
-<img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /><img src="docs/icons/icons8-linux-48.png" alt="Linux" width="28" height="28" align="middle" /> macOS /  Linux
+On Windows/PowerShell the same commands work after `uv sync --frozen`.
 
-```bash
-uv sync --python 3.14
-uv run python -m i2pchat.gui.main_qt    # GUI; optional profile name as first arg
-uv run python -m i2pchat.tui            # terminal (TUI)
-```
+### First run
 
-<img src="docs/icons/icons8-windows-48.png" alt="Windows" width="28" height="28" align="middle" /> Windows (PowerShell)
+1. On first launch WISP creates its data directory (`%APPDATA%\WISP` on Windows,
+   `~/Library/Application Support/WISP` on macOS, `~/.wisp` on Linux; override with
+   `WISP_APP_DATA_DIR`). Existing legacy `I2PChat` / `.i2pchat` data is moved or merged on first
+   launch without overwriting newer WISP files.
+2. Choose or create a profile. The profile's I2P Destination (private key) and trust/contact data
+   are stored persistently in `profiles/<name>/`; the private key may also be stored in the OS
+   keyring under the compatibility service name `i2pchat`.
+3. WISP starts its **bundled i2pd**, writing a local-only config under `<data>/router/` and
+   waiting for SAM on `127.0.0.1:7656`. No manual router installation or configuration is needed.
+4. Building I2P tunnels usually takes 1–2 minutes. The Status view shows real router/SAM/tunnel
+   readiness and your `.b32.i2p` address.
 
-```powershell
-uv sync --python 3.14
-uv run python -m i2pchat.gui.main_qt
-uv run python -m i2pchat.tui
-```
+If you already run an i2pd/I2P router and do not want WISP to start its own, open
+**Router settings** and select **External SAM router** explicitly. WISP never silently switches
+from a failed bundled router to an external one.
 
-If the environment is already synced, you can run only the **`uv run python -m …`** lines you need.
+## Features
 
-**SAM stack:** live and BlindBox I2P traffic goes through **`i2pchat.sam`** (async client + protocol builders). You do not install **`i2plib`** from PyPI for this project.
+- **Bundled, lifecycle-managed i2pd** — automatic discovery, per-runtime config/data/log
+  directories, local-only SAM/HTTP/SOCKS/control listeners, readiness probing, crash watchdog
+  with bounded restarts, graceful shutdown, and no duplicate managed instances.
+- **Persistent Destination** — your I2P identity survives restarts and is reused across sessions;
+  profile migration preserves existing identities.
+- **Two explicit networking modes** — integrated bundled i2pd (default) or an external SAM router
+  with configurable host, port, and readiness timeout. Remote/LAN SAM requires an explicit opt-in
+  because SAM is plaintext on the wire.
+- **End-to-end encrypted chat** over I2P SAM with signed handshake, TOFU key pinning, safety
+  numbers, multi-peer profiles, contacts, history, and trust controls.
+- **Files, images, voice messages, and groups** over the same vNext stream.
+- **BlindBox offline delivery** for named profiles (optional replicas).
+- **PyQt6 desktop GUI** and **Textual TUI** on one shared async core.
+- **Android client** (Kotlin + Compose over `cpp/core`) sharing the same protocol; see
+  [android/README.md](android/README.md).
+- **Security hardening** — release checksum/GPG pipeline, bundled i2pd hash verification,
+  no clearnet/Tor fallback, no keys in logs or install directories, secure data-directory
+  permissions, and preserved AGPL/upstream notices.
 
-The same GUI path is available as `python -m i2pchat.run_gui` (matches [`i2pchat/run_gui.py`](i2pchat/run_gui.py), the PyInstaller analyzed script) or `python -m i2pchat.gui`. Prefer `-m` from the repo root; running the `.py` file directly can break package imports.
+## Documentation
 
-PyInstaller builds use [`i2pchat/run_gui.py`](i2pchat/run_gui.py) as the GUI entry script (equivalent to `python -m i2pchat.gui` / `python -m i2pchat.gui.main_qt`). Release zips can also ship **`I2PChat-tui`** / **`i2pchat-tui`** from a separate slim spec. All modules live under `i2pchat/`.
+| Document | Contents |
+|----------|----------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Components, shared core, frontends, protocol, data flow |
+| [I2P_INTEGRATION.md](I2P_INTEGRATION.md) | SAM, persistent Destination, bundled i2pd, external router |
+| [ROUTER_MANAGEMENT.md](ROUTER_MANAGEMENT.md) | Router lifecycle, directories, watchdog, errors, no-duplicate rules |
+| [INSTALLATION.md](INSTALLATION.md) | Install/unpack, first run, app-data migration, platform notes |
+| [BUILD.md](BUILD.md) | Release builds for Windows/Linux/macOS/Android, checksums, verification |
+| [TESTING.md](TESTING.md) | Test suites, mocked vs real i2pd tests, how to run |
+| [SECURITY.md](SECURITY.md) | Threat model, permissions, key storage, update/checksum policy |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Upstream license and third-party notices |
+| [CHANGELOG.md](CHANGELOG.md) | WISP rebrand and integration changes |
+| [docs/MANUAL_EN.md](docs/MANUAL_EN.md) / [docs/MANUAL_RU.md](docs/MANUAL_RU.md) | Full user manual (English/Russian) |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | vNext wire protocol specification |
 
-**Developer note (BlindBox):** [`i2pchat/blindbox/blindbox_server_example.py`](i2pchat/blindbox/blindbox_server_example.py) is the hardened service implementation, while the **production-oriented package entrypoint** is `python -m i2pchat.blindbox.daemon`. The repo now also ships package-local `systemd`, env, install/bundle helper scripts, a one-shot `install.sh`, and fail2ban assets under [`i2pchat/blindbox/daemon/`](i2pchat/blindbox/daemon/) and [`i2pchat/blindbox/fail2ban/`](i2pchat/blindbox/fail2ban/). Public replicas behind an I2P tunnel may keep replica auth empty; raw TCP / loopback exposure should still keep a token. See **§4.9** in [MANUAL_EN](docs/MANUAL_EN.md) / [MANUAL_RU](docs/MANUAL_RU.md).
+## Core architecture
 
-### 🔧  Cross-platform builds
+WISP keeps the shared async engine: **`I2PChatCore`** handles profile/session bootstrap,
+accept/connect, handshake/TOFU, send/receive, ACKs, files/images, BlindBox, and groups.
+**`SessionManager`** tracks per-peer transport policy; **`GroupManager`** handles text groups;
+**`i2pchat.sam`** implements SAM internally. Thin frontends (`main_qt.py` and `chat_python.py`)
+call the same core. See [ARCHITECTURE.md](ARCHITECTURE.md) for details and the repository map.
 
-The project is intentionally **cross‑platform** and ships with helper scripts for the main targets.  
-Everywhere, the recommended/runtime version is **Python 3.14+**. SAM transport is implemented in **`i2pchat.sam`** (PyPI **`i2plib`** is not a runtime dependency).
+## Networking modes
 
-#### <img src="docs/icons/icons8-linux-48.png" alt="linux" width="28" height="28" align="middle" /> Linux (GUI AppImage)
+| Mode | Default | Behavior |
+|------|---------|----------|
+| **Integrated bundled i2pd** | yes | WISP resolves its bundled `i2pd` binary, verifies its pinned SHA-256 (when a sidecar/manifest ships), launches it with a generated loopback-only config, waits for SAM `127.0.0.1:7656`, manages it, and stops it on exit. |
+| **External SAM router** | no (explicit opt-in) | WISP connects to an already-running SAM bridge at the configured host/port, waits up to the configured timeout (default 45 s), and never starts/stops/kills that router. Host defaults to loopback; non-loopback requires `allow_remote_sam` / `I2PCHAT_ALLOW_REMOTE_SAM=1`. |
 
-```bash
-./build-linux.sh
-```
+There is no clearnet or Tor fallback. A build-time opt-out (`I2PCHAT_OMIT_BUNDLED_I2PD=1` for
+packaging, or the system-router-only marker used by distro packages) produces builds without an
+embedded router; those builds require an external router.
 
-This script:
+## Protocol metadata and padding profile
 
-- Requires **uv**; uses `python3.14` (or `python3`) and **`uv sync`** into **`.venv`** (runtime + `build` group).
-- Builds a self‑contained GUI binary via PyInstaller.
-- Packs it into `I2PChat.AppImage` using `appimagetool`.
-- Creates release archive `I2PChat-linux-<arch>-v<version>.zip` (contains `I2PChat.AppImage`); **`arch`** is **`x86_64`** or **`aarch64`** depending on the host. CI publishes matching **`I2PChat-linux-aarch64-v*.zip`** and may attach **`SHA256SUMS.linux-aarch64`** separately from the amd64 checksum file.
-- **Bundled `i2pd`:** before PyInstaller, [`scripts/ensure_bundled_i2pd.sh`](scripts/ensure_bundled_i2pd.sh) stages binaries under `vendor/i2pd/`. If that tree is empty, it **clones by default** [github.com/MetanoicArmor/i2pchat-bundled-i2pd](https://github.com/MetanoicArmor/i2pchat-bundled-i2pd) into `.cache/bundled-i2pd-source/` (override with **`I2PCHAT_BUNDLED_I2PD_GIT_URL`**, disable git fetch with **`I2PCHAT_SKIP_BUNDLED_I2PD_GIT=1`** or **`I2PCHAT_BUNDLED_I2PD_GIT_URL=`**). See [`docs/BUILD.md`](docs/BUILD.md).
-
-#### <img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> macOS (GUI .app bundle)
-
-```bash
-./build-macos.sh
-```
-
-- Uses Python 3.14+ (from PATH or Homebrew).
-- Builds `dist/I2PChat.app` via PyInstaller.
-
-#### <img src="docs/icons/icons8-windows-48.png" alt="Windows" width="28" height="28" align="middle" /> Windows build (GUI)
-
-For reproducible Windows builds there is a PowerShell script:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
-```
-
-For a safer one-off session, prefer:
-
-```powershell
-powershell -NoProfile -Command "Set-ExecutionPolicy -Scope Process RemoteSigned; .\build-windows.ps1"
-```
-
-This limits policy relaxation to the current process and does not change machine/user policy permanently.
-
-It will:
-
-1. Require **uv** on `PATH` (install from the uv docs if needed).
-2. Run **`uv sync --frozen --group build --no-dev`** so **`uv.lock`** pins runtime + PyInstaller tooling.
-3. Build a GUI‑only PyQt6 binary:
-   - Output folder: `dist\I2PChat\`
-   - Main executable: `dist\I2PChat\I2PChat.exe`
-
-The resulting `I2PChat.exe` is self‑contained and can be distributed to machines without Python installed.
-
-#### Android (APK)
-
-The phone client lives in [`android/`](android/README.md). It is a Kotlin UI over the native core in [`cpp/core`](cpp/core) and uses the same vNext protocol as the Python client. Desktop builds stay on Python.
-
-```bash
-./build-android.sh --debug
-./build-android.sh --release
-```
-
-Needs JDK 17, the Android SDK, and NDK r28. Details, bundled i2pd, and the 32-bit sideload APK are in [`android/README.md`](android/README.md).
-
-### Verify release artifacts
-
-Release build scripts generate:
-
-- `SHA256SUMS` file for produced release archive(s) (Linux aarch64 builds may use a separate **`SHA256SUMS.linux-aarch64`** on GitHub Releases so amd64 sums are not overwritten);
-- detached armored GPG signature `SHA256SUMS.asc` (best-effort by default).
-
-These files are **not** tracked in git (they differ per OS/build); upload them **with the release assets** on GitHub.
-
-Build-time controls:
-
-- `I2PCHAT_SKIP_GPG_SIGN=1` — always skip detached signature creation;
-- `I2PCHAT_REQUIRE_GPG=1` — fail build if GPG signing is unavailable or fails;
-- `I2PCHAT_GPG_KEY_ID=<keyid>` — select a specific key for detached signature (avoids “no default secret key” when you have several keys or no `default-key` in `gpg.conf`);
-- `I2PCHAT_GPG_BATCH=0|1` — override auto mode: by default the Linux/macOS scripts use **`gpg --batch`** only when **neither** stdin nor stdout is a TTY (typical CI). If either is a TTY (including `build.sh | tee log`), they omit `--batch` so **pinentry** can ask for your passphrase. Force batch with `I2PCHAT_GPG_BATCH=1` (needs **gpg-agent** with a cached passphrase if the key is protected).
-
-**Official release builds** should set `I2PCHAT_REQUIRE_GPG=1` so unsigned archives are not produced silently; publish `SHA256SUMS` and `SHA256SUMS.asc` next to each asset.
-
-**GitHub Actions releases** (`release-artifacts.yml`): the per-platform jobs upload `SHA256SUMS.<platform>`; the `sign-checksums` job then merges them into one `SHA256SUMS` covering every asset and signs it via `scripts/sign_release_checksums.sh`. Key material (first match wins):
-
-- `RELEASE_GPG_PRIVATE_KEY` (+ optional `RELEASE_GPG_PASSPHRASE`) — preferred dedicated release secret;
-- else `APT_REPO_GPG_PRIVATE_KEY` (+ optional `APT_REPO_GPG_PASSPHRASE`) — same fingerprint as the published release key (`2BA0C56D…`);
-- else the maintainer’s local keyring (`I2PCHAT_GPG_KEY_ID`, default that fingerprint) when the script is run by hand.
-
-The job sets `I2PCHAT_REQUIRE_GPG=1`, so a missing key fails the release instead of publishing without `SHA256SUMS.asc`. Fingerprint for out-of-band checks: `2BA0C56D8240077F9773248A2C05CFB3F6DFDF99`.
-
-Android release APKs are signed with the upload keystore from these secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (base64 of the `.jks`/`.keystore`), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`. When they are absent the workflow falls back to the public Android debug key (sideload-only APKs; see `docs/AUDIT_1.5.2_EN.md`).
-
-Verification example:
-
-```bash
-gpg --verify SHA256SUMS.asc SHA256SUMS
-sha256sum -c SHA256SUMS
-```
-
-### Protocol metadata and padding profile
-
-The transport is encrypted after handshake, but some protocol metadata remains
-observable on the wire:
-
-- frame type (`TYPE`);
-- frame length (`LEN`);
-- pre-handshake peer identity preface exchange.
-
-To reduce traffic-shape leakage, encrypted payloads use a padding profile:
-
-- default: `balanced` (pads encrypted plaintext to 128-byte buckets);
-- optional: `off` (disable padding).
-
-You can override the profile with:
+WISP keeps the upstream vNext protocol and optional payload padding for traffic-shape mitigation.
+The default profile is `balanced`; set `I2PCHAT_PADDING_PROFILE=off` to disable padding or use the
+other documented profiles. Example:
 
 ```bash
 I2PCHAT_PADDING_PROFILE=off python -m i2pchat.gui
 ```
 
-Trade-off: stronger padding reduces length correlation but increases bandwidth.
+Environment variables retain the `I2PCHAT_*` prefix for compatibility with existing deployments
+and tests (`I2PCHAT_PADDING_PROFILE`, `I2PCHAT_DISABLE_BUNDLED_I2PD`, `I2PCHAT_LANG`, etc.), with
+`WISP_APP_DATA_DIR` added for overriding the application data root.
 
-#### ❄️ NixOS
+## Security and privacy notes
 
-```bash
-# Run directly
-nix run github:MetanoicArmor/I2PChat
+- I2P traffic only; the client does not fall back to direct TCP, clearnet, or Tor.
+- Private destination keys are kept in the profile data directory and/or OS keyring; they are
+  never written to logs or the installation directory.
+- Router secrets and runtime files live under the per-user app-data directory (`<data>/router/`).
+  On POSIX, WISP applies `0700` to its data/runtime directories and `0600` to router logs/configs.
+- Release archives are covered by `SHA256SUMS` and a detached GPG signature `SHA256SUMS.asc`;
+  bundled binaries are verified against pinned checksums when a manifest/sidecar is present.
+- No runtime download/installation of router binaries is performed.
 
-# Install into your profile (adds `i2pchat`, `i2pchat-tui`, desktop entries and icon)
-nix profile install github:MetanoicArmor/I2PChat
+See [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-# Development shell
-nix develop github:MetanoicArmor/I2PChat
-```
+## License and upstream
 
-The flake now wraps the app with the Qt runtime pieces that are easy to miss on NixOS sessions: Wayland/platform plugins, multimedia/image plugins, desktop metadata, and Linux notification/sound helpers (`notify-send`, `canberra-gtk-play`, `paplay`, `aplay`).
-
-System keyring integration is optional. If no Secret Service backend is available, I2PChat falls back to file storage automatically; for native keyring support on NixOS, enable a provider such as `gnome-keyring` or KeepassXC Secret Service.
-
-### 📄 License
-
-I2PChat is licensed under the **GNU Affero General Public License v3.0** (or any later version — see section 14 of the license). The full text is in [`LICENSE`](LICENSE).
-
-Bundled `i2pd` binaries, when injected for portable release builds, follow their upstream licenses. The application **SAM** stack is **`i2pchat.sam`** (no PyPI or vendored **i2plib**).
-
-## ☕ Developer Support
-
-If you like this project and it brings value, you can support its development by buying a virtual coffee:
-
-<div align="center">
-
-**☕ Buy developer a coffee:**
-
-**₿ Bitcoin:**
-<div align="center">
-<img src="btc_donation_qr.png" width="200">
-
-Минимальная сумма транзакции / Minimum transaction amount: **0.0001 BTC**
-</div>
-
-### 📋 Bitcoin Address:
-
-```
-bc1qfenneg8pt7g42f94uww3l3d7gtw6rl9dd3uslg
-```
-
-*Thank you for your support! It motivates to continue working on the project* 🙏
-
-</div>
-
----
-
-## 🚀 Quick Start
-
-### 📥 Prebuilt Downloads
-
-**[Latest release](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest)** — the table names match **`v` + [`VERSION`](VERSION)** (**v1.8.0**). Those files appear after the `v1.8.0` tag is published. No Python on the target machine for these zips.
-
-Full zip layouts, **winget**, **`.deb`**, **Flatpak** notes → [**docs/INSTALL.md**](docs/INSTALL.md).
-
-| Variant | Download | Launch |
-|---------|----------|--------|
-| <img src="docs/icons/icons8-windows-48.png" alt="Windows" width="28" height="28" align="middle" /> **Windows — GUI** | [I2PChat-windows-x64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-windows-x64-v1.8.0.zip) | Unzip → run `I2PChat.exe` |
-| <img src="docs/icons/icons8-windows-48.png" alt="Windows" width="28" height="28" align="middle" /> **Windows — TUI only** | [I2PChat-windows-tui-x64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-windows-tui-x64-v1.8.0.zip) | `I2PChat-tui.exe` in the extracted tree |
-| <img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> **macOS — GUI (arm64)** | [I2PChat-macOS-arm64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-macOS-arm64-v1.8.0.zip) | Unzip → open **`I2PChat-macOS-arm64-bundle/I2PChat.app`** (see **INSTALL.md**) |
-| <img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> **macOS — TUI only (arm64)** | [I2PChat-macOS-arm64-tui-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-macOS-arm64-tui-v1.8.0.zip) | Run **`./i2pchat-tui`** from the extracted folder |
-| <img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> **macOS — GUI (Intel x64)** | [I2PChat-macOS-x64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-macOS-x64-v1.8.0.zip) | Unzip → open **`I2PChat-macOS-x64-bundle/I2PChat.app`** (see **INSTALL.md**) |
-| <img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> **macOS — TUI only (Intel x64)** | [I2PChat-macOS-x64-tui-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-macOS-x64-tui-v1.8.0.zip) | Run **`./i2pchat-tui`** from the extracted folder |
-| <img src="docs/icons/icons8-linux-48.png" alt="Linux" width="28" height="28" align="middle" /> **Linux — GUI (x86_64)** | [I2PChat-linux-x86_64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-linux-x86_64-v1.8.0.zip) | Unzip → `chmod +x I2PChat.AppImage` → run |
-| <img src="docs/icons/icons8-linux-48.png" alt="Linux" width="28" height="28" align="middle" /> **Linux — GUI (aarch64)** | [I2PChat-linux-aarch64-v1.8.0.zip](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-linux-aarch64-v1.8.0.zip) | Same — AppImage inside the zip |
-| <img src="docs/icons/icons8-linux-48.png" alt="Linux" width="28" height="28" align="middle" /> **Linux — TUI** | [x86_64 TUI](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-linux-x86_64-tui-v1.8.0.zip) · [aarch64 TUI](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-linux-aarch64-tui-v1.8.0.zip) | After unzip: **`./i2pchat-tui`** |
-| <img src="docs/icons/icons8-android-48.png" alt="Android" width="28" height="28" align="middle" /> **Android** | [I2PChat-android-v1.8.0.apk](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-android-v1.8.0.apk) | arm64 + x86_64, bundled i2pd |
-| <img src="docs/icons/icons8-android-48.png" alt="Android" width="28" height="28" align="middle" /> **Android — 32-bit sideload** | [I2PChat-android-v1.8.0-arm32-release.apk](https://github.com/MetanoicArmor/I2PChat-ng/releases/latest/download/I2PChat-android-v1.8.0-arm32-release.apk) | No bundled i2pd; SAM at `127.0.0.1:7656` |
-
-> **Router backend:** On a **fresh install** (no `router_prefs.json` yet), I2PChat defaults to a **system** `i2pd` **SAM** endpoint (typically `127.0.0.1:7656`). Switch to the **bundled** sidecar when your build includes it via **More actions → I2P router…** (shortcut **Cmd/Ctrl+R**); the choice is persisted. The same dialog opens the router data/log paths and can restart the bundled router.
-
-### 📦 Package managers
-
-<img src="docs/icons/icons8-windows-48.png" alt="Windows" width="28" height="28" align="middle" /> **Windows (x64) — [winget](https://learn.microsoft.com/windows/package-manager/winget/)** (community manifests in [winget-pkgs](https://github.com/microsoft/winget-pkgs); ships the **`*-winget-*`** zip **without** embedded `i2pd`. For a bundled router, use the full **`*-windows-x64-v*.zip`** from [Releases](https://github.com/MetanoicArmor/I2PChat-ng/releases).)
-
-```powershell
-winget install MetanoicArmor.I2PChat       # GUI
-winget install MetanoicArmor.I2PChat.TUI   # TUI only
-```
-
-If the catalog lags behind a fresh release merge, **`winget show MetanoicArmor.I2PChat`** lists available versions; use **`--version x.y.z`** only when you need to pin one.
-
-<img src="docs/icons/icons8-macos-48.png" alt="macOS" width="28" height="28" align="middle" /> **macOS (arm64) — [Homebrew](https://brew.sh)** ([tap](https://github.com/MetanoicArmor/homebrew-i2pchat))
-
-```bash
-brew install --cask metanoicarmor/i2pchat/i2pchat       # GUI — I2PChat.app
-brew install --cask metanoicarmor/i2pchat/i2pchat-tui   # TUI only
-```
-
-Отдельный `brew tap` подключать не нужно — при установке через `metanoicarmor/i2pchat/...` tap подтянется автоматически.
-(`brew tap MetanoicArmor/i2pchat` then `brew install --cask i2pchat` тоже работает, если нужен классический путь.)
-
-<img src="docs/icons/icons8-arch-linux-48.png" alt="Arch Linux" width="28" height="28" align="middle" /> **Arch Linux — [AUR](https://aur.archlinux.org/)** (x86_64 and aarch64; example [yay](https://github.com/Jguer/yay))
-
-```bash
-yay -S i2pchat-bin         # GUI — AppImage from release
-yay -S i2pchat-tui-bin     # TUI only
-yay -S i2pchat-ng-git      # GUI from git (python branch)
-yay -S i2pchat-ng-tui-git  # TUI from git (python branch)
-```
-
-> **Not this repo:** [**`i2pchat-git`**](https://aur.archlinux.org/packages/i2pchat-git) (`yay -S i2pchat-git`) builds [**vituperative/i2pchat**](https://github.com/vituperative/i2pchat) — another I2P chat client (**Qt5**). It is **not** **MetanoicArmor/I2PChat**. For this project use the packages above, or clone this repo and run **`python -m i2pchat.gui`** / **`python -m i2pchat.tui`**.
-
-<img src="docs/icons/icons8-debian-48.png" alt="Debian" width="28" height="28" align="middle" /> <img src="docs/icons/icons8-ubuntu-48.png" alt="Ubuntu" width="28" height="28" align="middle" /> **Debian / Ubuntu — `.deb` from [Releases](https://github.com/MetanoicArmor/I2PChat-ng/releases)** (works without any mirror):
-
-```bash
-# after downloading e.g. i2pchat_1.8.0_amd64.deb
-sudo apt install ./i2pchat_*_amd64.deb
-# optional TUI-only: sudo apt install ./i2pchat-tui_*_amd64.deb
-```
-
-**Optional apt mirror** (GitHub Pages, **amd64** + **arm64**): [metanoicarmor.github.io/I2PChat-ng](https://metanoicarmor.github.io/I2PChat-ng/) — see [`packaging/apt/README.md`](packaging/apt/README.md). (Repo rename: old `…/I2PChat/` Pages path **404**; use **`I2PChat-ng`**.) Or install `.deb` from Releases above.
-
-```bash
-sudo mkdir -p /etc/apt/keyrings
-curl -fsSL "https://metanoicarmor.github.io/I2PChat-ng/KEY.gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/i2pchat.gpg
-sudo tee /etc/apt/sources.list.d/i2pchat.sources >/dev/null <<'EOF'
-Types: deb
-URIs: https://metanoicarmor.github.io/I2PChat-ng
-Suites: stable
-Components: main
-Signed-By: /etc/apt/keyrings/i2pchat.gpg
-Architectures: amd64 arm64
-EOF
-sudo apt update
-sudo apt install i2pchat i2pchat-tui   # pick one or both
-```
-
-Legacy one-line:  
-`echo 'deb [signed-by=/etc/apt/keyrings/i2pchat.gpg] https://metanoicarmor.github.io/I2PChat-ng stable main' | sudo tee /etc/apt/sources.list.d/i2pchat.list`
-
-### ℹ️ About
-
-I2PChat is a cross‑platform chat client for the [I2P](https://i2pd.website) anonymity network over **SAM** — **PyQt6 GUI** with light/dark themes **and** an optional **terminal (TUI)** build on the same core.
-
-### Audit / Аудит
-
-[![English audit](https://img.shields.io/badge/🔍%20Audit-EN-green.svg)](docs/AUDIT_EN.md)
-[![Русский аудит](https://img.shields.io/badge/🔍%20Аудит-RU-orange.svg)](docs/AUDIT_RU.md)
-
----
-
-<p align="center">
-  Created by <b>Vade</b>
-  <br><br>
-  © 2026 Vade
-</p>
+WISP is distributed under **AGPL-3.0-or-later** (`LICENSE`). It is based on I2PChat-ng by
+MetanoicArmor and contributors; upstream authorship and license notices are preserved in
+`AUTHORS`, `LICENSE`, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Bundled i2pd,
+native codecs, and Python dependencies retain their respective licenses.

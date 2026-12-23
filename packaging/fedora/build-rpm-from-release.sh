@@ -19,9 +19,9 @@ if ! command -v rpmbuild >/dev/null 2>&1; then
   fi
 fi
 
-REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-MetanoicArmor/I2PChat}}"
+REPO="${I2PCHAT_RELEASE_REPO:-${GITHUB_REPOSITORY:-papanya02/wisp}}"
 TAG_REF="v${VER}"
-ZIP_NAME="I2PChat-linux-x86_64-v${VER}.zip"
+ZIP_NAME="WISP-linux-x86_64-v${VER}.zip"
 ZIP_URL="https://github.com/${REPO}/releases/download/${TAG_REF}/${ZIP_NAME}"
 ICON_URL="https://github.com/${REPO}/raw/${TAG_REF}/icon.png"
 

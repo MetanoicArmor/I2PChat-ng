@@ -1,8 +1,8 @@
-# Дорожная карта I2PChat
+# Дорожная карта WISP
 
-**Версия репозитория:** `1.3.0` (см. [`VERSION`](../VERSION)).
+**Версия репозитория:** `1.8.0` (см. [`VERSION`](../VERSION)).
 
-Разделы ниже — **исходный продуктовый план** (0.6.x → `1.0.0`). По факту эта линейка **в основном реализована** в релизах до **1.3.x**; детали — в [`releases/README.md`](releases/README.md). **`SessionManager`** (жизненный цикл транспорта на peer) появился в **v1.2.6**. **Текстовые группы** оформлены релизом **v1.3.0** ([RELEASE_1.3.0.md](releases/RELEASE_1.3.0.md)); код — `i2pchat/groups/`, `i2pchat/storage/group_store.py`; поведение — в [MANUAL_EN.md](MANUAL_EN.md) / [MANUAL_RU.md](MANUAL_RU.md).
+WISP продолжает кодовую базу и протокол I2PChat-ng; приведённая ниже дорожная карта унаследована от upstream-проекта. Разделы ниже — **исходный продуктовый план** (0.6.x → `1.0.0`). По факту эта линейка **в основном реализована** в релизах до **1.3.x**; детали — в [`releases/README.md`](releases/README.md). **`SessionManager`** (жизненный цикл транспорта на peer) появился в **v1.2.6**. **Текстовые группы** оформлены релизом **v1.3.0** ([RELEASE_1.3.0.md](releases/RELEASE_1.3.0.md)); код — `i2pchat/groups/`, `i2pchat/storage/group_store.py`; поведение — в [MANUAL_EN.md](MANUAL_EN.md) / [MANUAL_RU.md](MANUAL_RU.md).
 
 ## Снимок (1.2.x)
 

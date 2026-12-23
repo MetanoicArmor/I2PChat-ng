@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="I2PChat"
+APP_NAME="WISP"
 APPDIR="${APP_NAME}.AppDir"
 VENV_DIR=".venv"
 APPIMAGETOOL_VERSION="1.9.1"
@@ -80,7 +80,7 @@ safe_rm_rf() {
     if _try_rm "$p"; then
       continue
     fi
-    # Частый случай: I2PChat.AppDir собирали под root/Docker — chmod от обычного пользователя не помогает.
+    # Частый случай: WISP.AppDir собирали под root/Docker — chmod от обычного пользователя не помогает.
     if command -v sudo >/dev/null 2>&1; then
       echo "WARN: «$p» не удалось снять без sudo (вероятно владелец root); пробую sudo chown…" >&2
       if sudo chown -R "$(id -u):$(id -g)" "$p" 2>/dev/null; then
@@ -199,7 +199,7 @@ echo "==> Building bundled libopus"
 # 1) сборка PyInstaller с использованием spec файла (анализирует i2pchat/run_gui.py и зависимости)
 # python -m PyInstaller: bin/pyinstaller shebang часто с путём хоста, в Docker путь другой (/src)
 safe_rm_rf "dist/${APP_NAME}" "build/${APP_NAME}"
-"${VENV_PY}" -m PyInstaller --clean -y I2PChat.spec
+"${VENV_PY}" -m PyInstaller --clean -y WISP.spec
 
 # Подмешать libcrypt в onedir (нужен и для AppDir копии, и для portable GUI zip).
 for CAND in /usr/lib/libcrypt.so.2 /lib64/libcrypt.so.2 /lib/libcrypt.so.2; do
@@ -222,6 +222,12 @@ cp -r "dist/${APP_NAME}/_internal" "${APPDIR}/usr/bin/_internal"
 if [ -d "dist/${APP_NAME}/vendor" ]; then
   cp -r "dist/${APP_NAME}/vendor" "${APPDIR}/usr/bin/vendor"
 fi
+# Keep the pinned i2pd checksum manifest next to both possible vendor roots.
+if [ -f "vendor/i2pd/i2pd.sha256" ]; then
+  mkdir -p "dist/${APP_NAME}/vendor/i2pd" "${APPDIR}/usr/bin/vendor/i2pd"
+  cp "vendor/i2pd/i2pd.sha256" "dist/${APP_NAME}/vendor/i2pd/i2pd.sha256"
+  cp "vendor/i2pd/i2pd.sha256" "${APPDIR}/usr/bin/vendor/i2pd/i2pd.sha256"
+fi
 if [ -f "${APPDIR}/usr/bin/vendor/i2pd/${I2PD_LINUX_SUBDIR}/i2pd" ]; then
   chmod +x "${APPDIR}/usr/bin/vendor/i2pd/${I2PD_LINUX_SUBDIR}/i2pd"
 fi
@@ -233,34 +239,34 @@ for CAND in /usr/lib/libcrypt.so.2 /lib64/libcrypt.so.2 /lib/libcrypt.so.2; do
     break
   fi
 done
-cp icon.png "${APPDIR}/usr/share/icons/hicolor/512x512/apps/i2pchat.png"
+cp icon.png "${APPDIR}/usr/share/icons/hicolor/512x512/apps/wisp.png"
 
-cat > "${APPDIR}/usr/share/applications/i2pchat.desktop" <<EOF
+cat > "${APPDIR}/usr/share/applications/wisp.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=I2P Chat
+Name=WISP
 Comment=Secure chat over I2P (signed handshake, TOFU)
 Exec=${APP_NAME}
-Icon=i2pchat
+Icon=wisp
 Terminal=false
 Categories=Network;Chat;
 EOF
 
-cat > "${APPDIR}/usr/share/applications/i2pchat-tui.desktop" <<EOF
+cat > "${APPDIR}/usr/share/applications/wisp-tui.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=I2P Chat (terminal)
-Comment=I2PChat Textual TUI — run in a terminal
+Name=WISP (terminal)
+Comment=WISP Textual TUI — run in a terminal
 Exec=${APP_NAME}-tui
-Icon=i2pchat
+Icon=wisp
 Terminal=true
 Categories=Network;Chat;
 EOF
 
 # копия .desktop и иконки в корень AppDir, чтобы appimagetool их увидел
-cp "${APPDIR}/usr/share/applications/i2pchat.desktop" "${APPDIR}/i2pchat.desktop"
-cp "${APPDIR}/usr/share/applications/i2pchat-tui.desktop" "${APPDIR}/i2pchat-tui.desktop"
-cp icon.png "${APPDIR}/i2pchat.png"
+cp "${APPDIR}/usr/share/applications/wisp.desktop" "${APPDIR}/wisp.desktop"
+cp "${APPDIR}/usr/share/applications/wisp-tui.desktop" "${APPDIR}/wisp-tui.desktop"
+cp icon.png "${APPDIR}/wisp.png"
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh
@@ -268,7 +274,7 @@ HERE="$(dirname "$(readlink -f "$0")")"
 # Добавляем наш _internal в путь поиска библиотек,
 # чтобы подхватывались libpython и, например, libcrypt.so.2
 export LD_LIBRARY_PATH="$HERE/usr/bin/_internal:${LD_LIBRARY_PATH:-}"
-exec "$HERE/usr/bin/I2PChat" "$@"
+exec "$HERE/usr/bin/WISP" "$@"
 EOF
 
 chmod +x "${APPDIR}/AppRun" "${APPDIR}/usr/bin/${APP_NAME}" "${APPDIR}/usr/bin/${APP_NAME}-tui"
@@ -326,7 +332,7 @@ PY
 fi
 chmod +x "$APPIMAGETOOL"
 
-# Писать только в dist/ с версией в имени: перезапись ./I2PChat.AppImage в корне
+# Писать только в dist/ с версией в имени: перезапись ./WISP.AppImage в корне
 # даёт ETXTBSY («Text file busy»), если этот AppImage сейчас запущен или смонтирован.
 mkdir -p "dist"
 OUTPUT_FILE="dist/${APP_NAME}-linux-${ARCH_SUFFIX}-v${RELEASE_VERSION}.AppImage"
@@ -349,7 +355,7 @@ fi
 
 # 4) архив для релиза: версия + архитектура в имени zip (в корне репозитория)
 #    appimage (default) — внутри один .AppImage (как ожидают .deb из релиза, Flatpak, Fedora).
-#    portable — в корне zip: бинарники I2PChat + I2PChat-tui, _internal/, vendor/ (как PyInstaller onedir).
+#    portable — в корне zip: бинарники WISP + WISP-tui, _internal/, vendor/ (как PyInstaller onedir).
 ZIP_FILE="${APP_NAME}-linux-${ARCH_SUFFIX}-v${RELEASE_VERSION}.zip"
 rm -f "${ZIP_FILE}"
 ZIP_MODE="${I2PCHAT_LINUX_GUI_ZIP_MODE:-appimage}"
@@ -408,9 +414,9 @@ PY
 esac
 echo "✔ Packed ${ZIP_FILE} (GUI zip mode: ${ZIP_MODE})"
 
-echo "==> PyInstaller slim TUI-only onedir (I2PChat-tui.spec, без PyQt6)"
+echo "==> PyInstaller slim TUI-only onedir (WISP-tui.spec, без PyQt6)"
 safe_rm_rf "dist/${APP_NAME}-tui" "build/${APP_NAME}-tui"
-"${VENV_PY}" -m PyInstaller --clean -y I2PChat-tui.spec
+"${VENV_PY}" -m PyInstaller --clean -y WISP-tui.spec
 
 # 4b) TUI-only zip (no AppImage): usr/bin layout + root launcher for AUR / manual install
 TUI_ZIP="${APP_NAME}-linux-${ARCH_SUFFIX}-tui-v${RELEASE_VERSION}.zip"

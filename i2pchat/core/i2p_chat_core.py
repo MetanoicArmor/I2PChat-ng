@@ -160,8 +160,8 @@ def _sam_stream_connect_hint(exc: BaseException) -> str:
     if isinstance(exc, i2plib.InvalidId):
         return (
             "Hint: SAM no longer knows this STREAM session. Restart the I2P router (i2pd/Java I2P) "
-            "and I2PChat, wait until status shows Pending or Visible, then try Connect again. "
-            "Do not run two I2PChat instances on the same profile simultaneously."
+            "and WISP, wait until status shows Pending or Visible, then try Connect again. "
+            "Do not run two WISP instances on the same profile simultaneously."
         )
     if isinstance(exc, i2plib.CantReachPeer):
         return (
@@ -238,7 +238,7 @@ def _sam_unreachable_user_message(sam_address: Tuple[str, int]) -> str:
     return (
         f"The I2P SAM API is not reachable at {host}:{port} (connection refused). "
         "Start your I2P router (for example i2pd), make sure SAM is enabled on that host and port, "
-        "then try again. If your router listens elsewhere, point I2PChat at the correct SAM address."
+        "then try again. If your router listens elsewhere, point WISP at the correct SAM address."
     )
 
 
@@ -584,19 +584,114 @@ FileOfferCallback = Callable[[str, int], Any]
 PROFILE_DATA_SUBDIR = "profiles"
 
 
+def _app_data_base_dir(app_dir_name: str, *, linux_dot_name: bool = False) -> str:
+    if sys.platform == "darwin":
+        return os.path.join(
+            os.path.expanduser("~"), "Library", "Application Support", app_dir_name
+        )
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), app_dir_name)
+    if linux_dot_name:
+        return os.path.join(os.path.expanduser("~"), app_dir_name)
+    # On Linux WISP keeps the old dot-directory convention (.wisp).
+    return os.path.join(os.path.expanduser("~"), f".{app_dir_name.lower()}")
+
+
+def _merge_legacy_tree(legacy_root: str, new_root: str) -> int:
+    """Copy files missing from ``new_root`` without overwriting existing data."""
+    copied = 0
+    for dirpath, dirnames, filenames in os.walk(legacy_root, followlinks=False):
+        rel = os.path.relpath(dirpath, legacy_root)
+        dst_dir = new_root if rel == "." else os.path.join(new_root, rel)
+        try:
+            os.makedirs(dst_dir, mode=0o700, exist_ok=True)
+        except OSError as exc:
+            logger.warning("WISP data migration could not create %s: %s", dst_dir, exc)
+            continue
+        for name in filenames:
+            src = os.path.join(dirpath, name)
+            dst = os.path.join(dst_dir, name)
+            if not os.path.isfile(src) or os.path.lexists(dst):
+                continue
+            try:
+                shutil.copy2(src, dst)
+                copied += 1
+            except OSError as exc:
+                logger.warning("WISP data migration could not copy %s -> %s: %s", src, dst, exc)
+    return copied
+
+
+def migrate_legacy_app_data_dir(new_root: str, legacy_root: str) -> bool:
+    """Move/merge legacy I2PChat app data into the WISP data root.
+
+    Returns ``True`` when legacy data was adopted. The migration never
+    overwrites files that already exist in ``new_root``. If a whole-directory
+    atomic rename is not possible, legacy files are copied and the legacy
+    directory is left in place as a read-only fallback.
+    """
+    new_root = os.path.abspath(new_root)
+    legacy_root = os.path.abspath(legacy_root)
+    if new_root == legacy_root or not os.path.isdir(legacy_root):
+        return False
+    if os.path.exists(new_root) and not os.path.isdir(new_root):
+        logger.warning(
+            "WISP data migration skipped: %s exists and is not a directory", new_root
+        )
+        return False
+    if not os.path.exists(new_root):
+        try:
+            os.makedirs(os.path.dirname(new_root), exist_ok=True)
+            os.replace(legacy_root, new_root)
+            logger.info("Migrated app data %s -> %s", legacy_root, new_root)
+            return True
+        except OSError as exc:
+            logger.warning(
+                "Atomic app-data move failed (%s); copying %s -> %s",
+                legacy_root,
+                new_root,
+                exc,
+            )
+    copied = _merge_legacy_tree(legacy_root, new_root)
+    if copied:
+        logger.info(
+            "Merged %d legacy app-data file(s) from %s into %s",
+            copied,
+            legacy_root,
+            new_root,
+        )
+    return copied > 0
+
+
 def get_profiles_dir() -> str:
     """
-    Корневой каталог данных приложения I2PChat (Application Support / APPDATA / ~/.i2pchat).
+    WISP application data root (Application Support/WISP, %APPDATA%/WISP, ~/.wisp).
 
-    Содержит общие подпапки ``downloads/``, ``images/``, глобальные файлы вроде ``ui_prefs.json``,
-    а также ``profiles/<имя>/`` с файлами каждого сохранённого профиля.
+    Holds shared folders (``downloads/``, ``images/``, ``ui_prefs.json``) and
+    ``profiles/<name>/`` per-profile files. Existing I2PChat data is migrated
+    safely on first launch so profile identities and history are preserved.
     """
-    if sys.platform == "darwin":
-        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "I2PChat")
-    elif sys.platform == "win32":
-        base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "I2PChat")
+    from i2pchat.branding import (
+        APP_DATA_DIR_ENV,
+        APP_DATA_DIR_NAME,
+        LEGACY_APP_DATA_DIR_NAME,
+        LEGACY_LINUX_APP_DATA_DIR_NAME,
+    )
+
+    override = (os.environ.get(APP_DATA_DIR_ENV) or "").strip()
+    if override:
+        base = os.path.abspath(os.path.expanduser(override))
     else:
-        base = os.path.join(os.path.expanduser("~"), ".i2pchat")
+        base = _app_data_base_dir(APP_DATA_DIR_NAME)
+        if sys.platform == "darwin":
+            legacy = _app_data_base_dir(LEGACY_APP_DATA_DIR_NAME)
+        elif sys.platform == "win32":
+            legacy = _app_data_base_dir(LEGACY_APP_DATA_DIR_NAME)
+        else:
+            legacy = _app_data_base_dir(LEGACY_LINUX_APP_DATA_DIR_NAME, linux_dot_name=True)
+        try:
+            migrate_legacy_app_data_dir(base, legacy)
+        except Exception as exc:  # never block startup because migration failed
+            logger.warning("WISP app-data migration failed: %s", exc)
     os.makedirs(base, exist_ok=True)
     try:
         os.chmod(base, 0o700)
@@ -2302,7 +2397,7 @@ class I2PChatCore:
                 return
             self._emit_error(
                 "Secure handshake timed out. "
-                "If the peer is online, both sides need I2PChat 1.4+; "
+                "If the peer is online, both sides need WISP 1.4+ (I2PChat-compatible protocol); "
                 "also check for a pending TOFU trust dialog."
             )
             self.session_manager.mark_peer_failed(
@@ -10637,7 +10732,7 @@ class I2PChatCore:
             if sess.announce_lifecycle:
                 self._emit_system("Initiating secure handshake with PFS...")
                 self._emit_system(
-                    "Waiting for peer response (both sides need I2PChat 1.4+)..."
+                    "Waiting for peer response (both sides need WISP 1.4+ / I2PChat-compatible protocol)..."
                 )
             writer.write(self.frame_message_plain("H", handshake_data, peer_id=peer_id))
             await writer.drain()
@@ -11713,7 +11808,7 @@ class I2PChatCore:
 
     def _incompatible_peer_handshake_message(self) -> str:
         return (
-            "Incompatible peer protocol: both sides need I2PChat 1.4+ "
+            "Incompatible peer protocol: both sides need WISP 1.4+ (I2PChat-compatible protocol) "
             "(FINISHED key confirmation)."
         )
 

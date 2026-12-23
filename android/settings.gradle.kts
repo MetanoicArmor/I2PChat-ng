@@ -17,5 +17,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "I2PChat"
+rootProject.name = "WISP"
 include(":app")

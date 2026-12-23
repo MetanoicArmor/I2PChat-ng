@@ -111,7 +111,7 @@ for pkg in "${PACKAGES[@]}"; do
   if git diff --cached --quiet; then
     echo "    (без изменений, push не нужен)"
   else
-    git commit -m "${pkg} ${pkgver}-${pkgrel} (sync from I2PChat packaging)"
+    git commit -m "${pkg} ${pkgver}-${pkgrel} (sync from WISP packaging)"
   fi
 
   # AUR использует ветку master (-u для первого push из пустого клона)
